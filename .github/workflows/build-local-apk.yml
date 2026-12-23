@@ -143,12 +143,14 @@ jobs:
                   raise SystemExit("PATCH ERROR: missing source section:\n" + old[:150])
               s = s.replace(old, new, 1)
 
+          # Replace the old cloud translation import.
           replace(
               "import com.google.mlkit.nl.translate.*;\n",
               "import android.content.Intent;\n"
               "import android.net.Uri;\n"
           )
 
+          # Add model selection fields.
           replace(
               "Button go, toggleLayer;\n",
               "Button go, toggleLayer, chooseModel;\n"
@@ -158,6 +160,7 @@ jobs:
               "File modelFile;\n"
           )
 
+          # Initialize the native translator and model file.
           replace(
               "characterMemory = new CharacterMemory(this);\n",
               "characterMemory = new CharacterMemory(this);\n"
@@ -165,37 +168,34 @@ jobs:
               "modelFile = new File(getFilesDir(), \"Hy-MT1.5.gguf\");\n"
           )
 
+          # Create a separate model button below the existing three buttons.
           replace(
-              'toggleLayer.setText("إخفاء");\n'
-              'row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));',
-              'toggleLayer.setText("إخفاء");\n'
-              'chooseModel = new Button(this);\n'
-              'chooseModel.setText("اختر النموذج");\n'
-              'row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));'
+              "topBar.addView(row);\n",
+              "topBar.addView(row);\n"
+              "chooseModel = new Button(this);\n"
+              "chooseModel.setText(\"اختر النموذج\");\n"
+              "topBar.addView(chooseModel, new LinearLayout.LayoutParams(-1, -2));\n"
           )
 
+          # Connect the model button.
           replace(
-              'row.addView(toggleLayer, new LinearLayout.LayoutParams(0, -2, 1));',
-              'row.addView(toggleLayer, new LinearLayout.LayoutParams(0, -2, 1));\n'
-              'row.addView(chooseModel, new LinearLayout.LayoutParams(0, -2, 2));'
+              "go.setOnClickListener(v -> start());\n",
+              "go.setOnClickListener(v -> start());\n"
+              "chooseModel.setOnClickListener(v -> pickModel());\n"
           )
 
+          # Automatically reload a previously selected model.
           replace(
-              'go.setOnClickListener(v -> start());',
-              'go.setOnClickListener(v -> start());\n'
-              'chooseModel.setOnClickListener(v -> pickModel());'
+              "setContentView(container);\n",
+              "setContentView(container);\n"
+              "if (modelFile.isFile()) {\n"
+              "    new Thread(this::loadNativeModel).start();\n"
+              "}\n"
           )
 
+          # Add model picker and native model loading methods.
           replace(
-              'setContentView(container);\n',
-              'setContentView(container);\n'
-              'if (modelFile.isFile()) {\n'
-              '    new Thread(this::loadNativeModel).start();\n'
-              '}\n'
-          )
-
-          replace(
-              'void setupDraggableBubble(View target, FrameLayout.LayoutParams params) {',
+              "void setupDraggableBubble(View target, FrameLayout.LayoutParams params) {",
               r'''
           void pickModel() {
               Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -236,16 +236,21 @@ jobs:
                       modelFile.delete();
                       modelReady = false;
                       android.util.Log.e("MT", "Model copy failed", e);
-                      runOnUiThread(() ->
-                          Toast.makeText(this, "فشل نسخ النموذج", Toast.LENGTH_LONG).show()
-                      );
+                      runOnUiThread(() -> {
+                          chooseModel.setVisibility(View.VISIBLE);
+                          Toast.makeText(this, "فشل نسخ النموذج", Toast.LENGTH_LONG).show();
+                      });
                   }
               }).start();
           }
 
           void loadNativeModel() {
               modelReady = false;
-              runOnUiThread(() -> say("يحمل النموذج..."));
+              runOnUiThread(() -> {
+                  chooseModel.setVisibility(View.VISIBLE);
+                  chooseModel.setText("يحمل النموذج...");
+                  say("يحمل النموذج...");
+              });
 
               try {
                   int threads = Math.max(2, Math.min(
@@ -260,7 +265,7 @@ jobs:
 
                   runOnUiThread(() -> {
                       chooseModel.setText(ok ? "النموذج جاهز" : "فشل التحميل");
-                      go.setText(ok ? "ترجم الفصل" : "اختر النموذج");
+                      go.setText("ترجم الفصل");
                       Toast.makeText(
                           this,
                           ok ? "تم تحميل النموذج" : "تعذر تحميل النموذج",
@@ -271,7 +276,11 @@ jobs:
               } catch (Exception e) {
                   android.util.Log.e("MT", "Native load failed", e);
                   modelReady = false;
-                  runOnUiThread(() -> say("فشل تحميل النموذج"));
+                  runOnUiThread(() -> {
+                      chooseModel.setVisibility(View.VISIBLE);
+                      chooseModel.setText("فشل التحميل - اختر النموذج");
+                      say("فشل تحميل النموذج");
+                  });
               }
           }
 
@@ -279,58 +288,73 @@ jobs:
           '''
           )
 
+          # Require the local model before starting translation.
           replace(
-              'if (busy || web.getUrl() == null) return;',
-              'if (!modelReady) {\n'
-              '    Toast.makeText(this, "اختر ملف النموذج وانتظر تحميله أولاً", Toast.LENGTH_LONG).show();\n'
-              '    return;\n'
-              '}\n'
-              'if (busy || web.getUrl() == null) return;'
+              "if (busy || web.getUrl() == null) return;",
+              "if (!modelReady) {\n"
+              "    Toast.makeText(this, \"اختر ملف النموذج وانتظر تحميله أولاً\", Toast.LENGTH_LONG).show();\n"
+              "    return;\n"
+              "}\n"
+              "if (busy || web.getUrl() == null) return;"
           )
 
+          # Remove the old ML Kit translator variable.
           replace(
-              'Translator tr = null;\n'
-              'TextRecognizer ocr = null;',
-              'TextRecognizer ocr = null;'
+              "Translator tr = null;\n"
+              "TextRecognizer ocr = null;",
+              "TextRecognizer ocr = null;"
           )
 
+          # Initialize OCR only; translation is now local.
           replace(
-              'tr = Translation.getClient(\n'
-              '    new TranslatorOptions.Builder()\n'
-              '        .setSourceLanguage(TranslateLanguage.ENGLISH)\n'
-              '        .setTargetLanguage(TranslateLanguage.ARABIC)\n'
-              '        .build()\n'
-              ');\n'
-              'ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);\n'
-              'say("ينزل ملف اللغة...");\n'
-              'Tasks.await(tr.downloadModelIfNeeded());',
-              'ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);\n'
-              'say("بدأت الترجمة المحلية...");'
+              "tr = Translation.getClient(\n"
+              "    new TranslatorOptions.Builder()\n"
+              "        .setSourceLanguage(TranslateLanguage.ENGLISH)\n"
+              "        .setTargetLanguage(TranslateLanguage.ARABIC)\n"
+              "        .build()\n"
+              ");\n"
+              "ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);\n"
+              "say(\"ينزل ملف اللغة...\");\n"
+              "Tasks.await(tr.downloadModelIfNeeded());",
+              "ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);\n"
+              "say(\"بدأت الترجمة المحلية...\");"
           )
 
+          # Replace cloud translation with llama.cpp native translation.
           replace(
-              'String ar = (saved != null)\n'
-              '    ? saved\n'
-              '    : cleanAr(Tasks.await(tr.translate(orig)));',
-              'String prompt = "Translate the following segment into Arabic, without additional explanation.\\\\n\\\\n" + orig;\n'
-              'String generated = saved != null ? saved : nativeTranslator.nativeTranslate(prompt, 128);\n'
-              'String ar = cleanAr(generated);'
+              "String ar = (saved != null)\n"
+              "    ? saved\n"
+              "    : cleanAr(Tasks.await(tr.translate(orig)));",
+              "String prompt = \"Translate the following segment into Arabic, without additional explanation.\\\\n\\\\n\" + orig;\n"
+              "String generated = saved != null ? saved : nativeTranslator.nativeTranslate(prompt, 128);\n"
+              "String ar = cleanAr(generated);"
           )
 
+          # Remove the old translator close call.
           replace(
-              'if (tr != null) tr.close();\n'
-              'if (ocr != null) ocr.close();',
-              'if (ocr != null) ocr.close();'
+              "if (tr != null) tr.close();\n"
+              "if (ocr != null) ocr.close();",
+              "if (ocr != null) ocr.close();"
           )
 
+          # Hide the model button permanently after successful chapter translation.
           replace(
-              'byte[] fetch(String u, String page, String agent) throws IOException {',
-              '@Override\n'
-              'protected void onDestroy() {\n'
-              '    if (nativeTranslator != null) nativeTranslator.nativeClose();\n'
-              '    super.onDestroy();\n'
-              '}\n\n'
-              'byte[] fetch(String u, String page, String agent) throws IOException {'
+              'say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");\n'
+              "setBarCollapsed(true);",
+              'say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");\n'
+              "runOnUiThread(() -> chooseModel.setVisibility(View.GONE));\n"
+              "setBarCollapsed(true);"
+          )
+
+          # Close the native engine when the activity is destroyed.
+          replace(
+              "byte[] fetch(String u, String page, String agent) throws IOException {",
+              "@Override\n"
+              "protected void onDestroy() {\n"
+              "    if (nativeTranslator != null) nativeTranslator.nativeClose();\n"
+              "    super.onDestroy();\n"
+              "}\n\n"
+              "byte[] fetch(String u, String page, String agent) throws IOException {"
           )
 
           p.write_text(s, encoding="utf-8")
