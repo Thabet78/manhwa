@@ -18,7 +18,7 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
       - name: Create Android project
         shell: bash
@@ -28,6 +28,18 @@ jobs:
 
           cat > settings.gradle <<'EOF'
           pluginManagement {
+              // Override the older D8/R8 bundled with AGP. LiteRT-LM 0.20.0
+              // includes Java 25 class files, which require a newer R8/D8.
+              buildscript {
+                  repositories {
+                      google()
+                      mavenCentral()
+                      maven { url = uri('https://storage.googleapis.com/r8-releases/raw') }
+                  }
+                  dependencies {
+                      classpath 'com.android.tools:r8:9.1.54'
+                  }
+              }
               repositories {
                   google()
                   mavenCentral()
@@ -52,7 +64,7 @@ jobs:
 
           cat > app/build.gradle <<'EOF'
           plugins {
-              id 'com.android.application' version '8.5.2'
+              id 'com.android.application' version '8.13.2'
               id 'org.jetbrains.kotlin.android' version '2.4.20'
           }
 
