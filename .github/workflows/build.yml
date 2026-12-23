@@ -1,276 +1,726 @@
+
 name: build
-on: [push, workflow_dispatch]
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: files
+
+      - name: Create Android project
         run: |
-          mkdir -p app/src/main/java/app/manhwa app/src/main/assets
+          mkdir -p app/src/main/java/app/manhwa
+          mkdir -p app/src/main/assets
+
           cat > settings.gradle <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'ManhwaTranslator'
           include ':app'
           EOF
+
           echo "android.useAndroidX=true" > gradle.properties
+
           cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.5.2' }
+          plugins {
+              id 'com.android.application' version '8.5.2'
+          }
+
           android {
               namespace 'app.manhwa'
               compileSdk 34
-              defaultConfig { applicationId 'app.manhwa'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
-              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+
+              defaultConfig {
+                  applicationId 'app.manhwa'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
           }
+
           dependencies {
               implementation 'com.google.mlkit:text-recognition:16.0.1'
               implementation 'com.google.mlkit:translate:17.0.3'
           }
           EOF
+
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET"/>
-            <application android:label="مترجم المانهوا" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN"/>
-                  <category android:name="android.intent.category.LAUNCHER"/>
-                </intent-filter>
-              </activity>
-            </application>
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+
+              <application
+                  android:label="مترجم المانهوا"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
           </manifest>
           EOF
+
           cat > app/src/main/assets/glossary.json <<'EOF'
           {
             "pre_en": {
-              "chrome yellow": "bright yellow",
+              "all of a sudden": "suddenly",
+              "out of nowhere": "unexpectedly",
+              "no matter what": "regardless of what happens",
+              "make up your mind": "make your decision",
+              "keep your eyes open": "stay alert",
+              "watch your back": "be careful",
+              "what the hell": "what on earth",
+              "what the heck": "what on earth",
+              "as a matter of fact": "in fact",
+              "in the first place": "originally",
+              "for the time being": "for now",
+              "at the very least": "at least",
+              "on the other hand": "however",
+              "as far as i know": "to my knowledge",
+              "as soon as possible": "as quickly as possible",
+              "give up": "surrender",
+              "calm down": "relax",
+              "look out": "be careful",
+              "come on": "hurry up",
+              "get out of here": "leave this place",
+              "hold on": "wait",
+              "take care": "be careful",
+              "young master": "young lord",
+              "young lady": "young noblewoman",
+              "master of the house": "head of the household",
+              "head of the family": "family leader",
+              "family head": "family leader",
+              "inner thoughts": "private thoughts",
+              "deep inside": "deep within",
               "he'll": "he will",
               "she'll": "she will",
+              "they'll": "they will",
+              "you'll": "you will",
+              "i'll": "i will",
+              "we'll": "we will",
+              "he'd": "he would",
+              "she'd": "she would",
+              "they'd": "they would",
               "i'm": "i am",
+              "you're": "you are",
+              "they're": "they are",
+              "we're": "we are",
+              "it's": "it is",
+              "that's": "that is",
+              "there's": "there is",
+              "what's": "what is",
+              "who's": "who is",
               "don't": "do not",
+              "doesn't": "does not",
+              "didn't": "did not",
               "can't": "cannot",
-              "won't": "will not"
+              "couldn't": "could not",
+              "wouldn't": "would not",
+              "shouldn't": "should not",
+              "won't": "will not",
+              "isn't": "is not",
+              "aren't": "are not",
+              "wasn't": "was not",
+              "weren't": "were not",
+              "haven't": "have not",
+              "hasn't": "has not",
+              "hadn't": "had not"
             },
             "post_ar": {
-              "جباله الكروم": "عينيه الصفراوين اللامعتين",
-              "هو قال": "قال",
-              "هي قالت": "قالت"
+              "في أي حال": "على أي حال",
+              "في الحقيقة": "في الواقع",
+              "من العدم": "فجأة",
+              "بكل تأكيد": "بالتأكيد",
+              "في هذه اللحظة": "الآن",
+              "في نفس الوقت": "في الوقت نفسه",
+              "لا أستطيع أن": "لا يمكنني أن",
+              "لا يمكنني أن أفعل": "لا أستطيع فعل",
+              "الأفكار الداخلية": "الأفكار الدفينة",
+              "الأفكار في الداخل": "الأفكار الدفينة",
+              "اتخذ قرارك": "احسم أمرك",
+              "راقب ظهرك": "احذر مما حولك",
+              "اهدأ": "تمهّل",
+              "انتظر لحظة": "انتظر قليلاً"
             }
           }
           EOF
+
           cat > app/src/main/java/app/manhwa/MainActivity.java <<'EOF'
           package app.manhwa;
 
           import android.app.Activity;
           import android.app.AlertDialog;
+          import android.content.ContentValues;
+          import android.database.Cursor;
+          import android.database.sqlite.SQLiteDatabase;
+          import android.database.sqlite.SQLiteOpenHelper;
           import android.graphics.*;
           import android.os.Bundle;
           import android.webkit.*;
           import android.widget.*;
+
           import com.google.android.gms.tasks.Tasks;
           import com.google.mlkit.nl.translate.*;
           import com.google.mlkit.vision.common.InputImage;
           import com.google.mlkit.vision.text.*;
           import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
           import java.io.*;
           import java.net.*;
           import java.util.*;
-          import java.util.regex.Pattern;
+          import java.util.regex.*;
+
           import org.json.*;
 
           public class MainActivity extends Activity {
+
               WebView web;
               Button go, toggleLayer;
-              volatile boolean busy;
+              EditText workName;
+
+              volatile boolean busy = false;
               boolean layerVisible = true;
+
               final Map<String, String> preEn = new LinkedHashMap<>();
               final Map<String, String> postAr = new LinkedHashMap<>();
+
+              CharacterMemory characterMemory;
+              String currentWork = "default";
+
+              // ذاكرة أسماء الشخصيات
+              static class CharacterMemory extends SQLiteOpenHelper {
+
+                  CharacterMemory(Activity context) {
+                      super(context, "character_memory.db", null, 1);
+                  }
+
+                  @Override
+                  public void onCreate(SQLiteDatabase db) {
+                      db.execSQL(
+                          "CREATE TABLE characters (" +
+                          "work TEXT NOT NULL," +
+                          "original TEXT NOT NULL," +
+                          "arabic TEXT NOT NULL," +
+                          "frequency INTEGER DEFAULT 1," +
+                          "PRIMARY KEY(work, original))"
+                      );
+                  }
+
+                  @Override
+                  public void onUpgrade(
+                      SQLiteDatabase db, int oldVersion, int newVersion
+                  ) {}
+
+                  synchronized void save(
+                      String work, String original, String arabic
+                  ) {
+                      if (work == null || original == null || arabic == null)
+                          return;
+
+                      work = work.trim().toLowerCase(Locale.ROOT);
+                      original = original.trim().toLowerCase(Locale.ROOT);
+                      arabic = arabic.trim();
+
+                      if (work.isEmpty() || original.isEmpty()
+                          || arabic.isEmpty()) return;
+
+                      SQLiteDatabase db = getWritableDatabase();
+
+                      boolean exists = false;
+
+                      try (Cursor c = db.rawQuery(
+                          "SELECT frequency FROM characters " +
+                          "WHERE work=? AND original=?",
+                          new String[]{work, original}
+                      )) {
+                          exists = c.moveToFirst();
+                      }
+
+                      if (exists) {
+                          db.execSQL(
+                              "UPDATE characters SET arabic=?, " +
+                              "frequency=frequency+1 " +
+                              "WHERE work=? AND original=?",
+                              new Object[]{arabic, work, original}
+                          );
+                      } else {
+                          ContentValues values = new ContentValues();
+                          values.put("work", work);
+                          values.put("original", original);
+                          values.put("arabic", arabic);
+                          values.put("frequency", 1);
+
+                          db.insertWithOnConflict(
+                              "characters",
+                              null,
+                              values,
+                              SQLiteDatabase.CONFLICT_REPLACE
+                          );
+                      }
+                  }
+
+                  synchronized String get(String work, String original) {
+                      if (work == null || original == null) return null;
+
+                      work = work.trim().toLowerCase(Locale.ROOT);
+                      original = original.trim().toLowerCase(Locale.ROOT);
+
+                      try (Cursor c = getReadableDatabase().rawQuery(
+                          "SELECT arabic FROM characters " +
+                          "WHERE work=? AND original=?",
+                          new String[]{work, original}
+                      )) {
+                          if (c.moveToFirst()) return c.getString(0);
+                      }
+
+                      return null;
+                  }
+
+                  synchronized int count(String work) {
+                      if (work == null) return 0;
+
+                      work = work.trim().toLowerCase(Locale.ROOT);
+
+                      try (Cursor c = getReadableDatabase().rawQuery(
+                          "SELECT COUNT(*) FROM characters WHERE work=?",
+                          new String[]{work}
+                      )) {
+                          return c.moveToFirst() ? c.getInt(0) : 0;
+                      }
+                  }
+              }
 
               static class MergedBox {
                   StringBuilder text = new StringBuilder();
                   Rect rect;
-                  MergedBox(String t, Rect r) { text.append(t); rect = new Rect(r); }
+
+                  MergedBox(String t, Rect r) {
+                      text.append(t);
+                      rect = new Rect(r);
+                  }
               }
 
-              static final String LIST = "(function(){var a=[];document.querySelectorAll('img').forEach(function(m){"
-                  + "var u=m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src;if(!u)return;u=new URL(u,location.href).href;"
-                  + "if(u.indexOf('http')!==0||/logo|avatar|banner|icon/i.test(u))return;m.setAttribute('data-mt',a.length);a.push(u);});return a;})()";
+              static final String LIST =
+                  "(function(){var a=[];"
+                  + "document.querySelectorAll('img').forEach(function(m){"
+                  + "try{"
+                  + "var u=m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src;"
+                  + "if(!u)return;"
+                  + "u=new URL(u,location.href).href;"
+                  + "if(!/^https?:\\/\\//i.test(u))return;"
+                  + "if(/logo|avatar|banner|icon/i.test(u))return;"
+                  + "m.setAttribute('data-mt',a.length);"
+                  + "a.push(u);"
+                  + "}catch(e){}"
+                  + "});return a;})()";
 
-              static final String DRAW = "window.mtL=window.mtL||[];"
-                  + "window.mtSetVis=function(v){window.mtL.forEach(function(p){p.d.style.display=v?'block':'none';});};"
-                  + "window.mtPlace=function(){window.mtL.forEach(function(p){"
-                  + "var r=p.m.getBoundingClientRect(),s=p.d.style;s.left=(r.left+scrollX)+'px';s.top=(r.top+scrollY)+'px';"
-                  + "s.width=r.width+'px';s.height=r.height+'px';});};"
-                  + "window.mtT=window.mtT||setInterval(window.mtPlace,700);"
-                  + "window.mtDraw=function(i,u,b){var m=document.querySelector('img[data-mt=\"'+i+'\"]');if(!m)return;"
-                  + "if(m.src!==u){m.removeAttribute('srcset');m.src=u;}var d=document.createElement('div');"
-                  + "d.style.cssText='position:absolute;pointer-events:none;z-index:999999';b.forEach(function(x){"
-                  + "var e=document.createElement('div');e.textContent=x.ar;e.dir='rtl';"
-                  + "var area=(x.w*100)*(x.h*100);var fs=Math.max(11,Math.min(18,Math.sqrt(area)*1.35));"
-                  + "e.style.cssText='position:absolute;pointer-events:auto;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;"
-                  + "text-align:center;font-weight:700;line-height:1.25;padding:4px 6px;border-radius:10px;overflow:hidden;"
-                  + "box-sizing:border-box;box-shadow:0 0 0 1px rgba(0,0,0,0.14);cursor:pointer;';"
-                  + "e.style.left=x.l*100+'%';e.style.top=x.t*100+'%';"
-                  + "e.style.width=Math.max(x.w*100,12)+'%;e.style.height=Math.max(x.h*100,7)+'%;e.style.fontSize=fs+'px';"
-                  + "e.onclick=function(){if(window.MT&&window.MT.showOrig){window.MT.showOrig(x.en||'',x.ar||'');}};"
+              static final String DRAW =
+                  "window.mtL=window.mtL||[];"
+
+                  + "window.mtSetVis=function(v){"
+                  + "window.mtL.forEach(function(p){"
+                  + "p.d.style.display=v?'block':'none';"
+                  + "});};"
+
+                  + "window.mtPlace=function(){"
+                  + "window.mtL=window.mtL.filter(function(p){"
+                  + "if(!p.m.isConnected){p.d.remove();return false;}"
+                  + "var r=p.m.getBoundingClientRect();"
+                  + "var s=p.d.style;"
+                  + "s.left=(r.left+scrollX)+'px';"
+                  + "s.top=(r.top+scrollY)+'px';"
+                  + "s.width=r.width+'px';"
+                  + "s.height=r.height+'px';"
+                  + "return true;});};"
+
+                  + "if(!window.mtT){"
+                  + "window.mtT=setInterval(window.mtPlace,500);"
+                  + "}"
+
+                  + "window.mtDraw=function(i,u,b){"
+                  + "var m=document.querySelector('img[data-mt=\"'+i+'\"]');"
+                  + "if(!m)return;"
+
+                  + "window.mtL=window.mtL.filter(function(p){"
+                  + "if(p.m===m){p.d.remove();return false;}"
+                  + "return true;});"
+
+                  + "var d=document.createElement('div');"
+                  + "d.style.cssText='position:absolute;pointer-events:none;z-index:999999';"
+
+                  + "b.forEach(function(x){"
+                  + "var e=document.createElement('div');"
+                  + "e.textContent=x.ar;"
+                  + "e.dir='rtl';"
+
+                  + "var area=(x.w*100)*(x.h*100);"
+                  + "var fs=Math.max(11,Math.min(18,Math.sqrt(area)*1.35));"
+
+                  + "e.style.cssText="
+                  + "'position:absolute;"
+                  + "pointer-events:auto;"
+                  + "background:#fff;color:#111;"
+                  + "display:flex;align-items:center;"
+                  + "justify-content:center;text-align:center;"
+                  + "font-weight:700;line-height:1.25;"
+                  + "padding:3px 5px;border-radius:5px;"
+                  + "overflow:hidden;box-sizing:border-box;"
+                  + "box-shadow:0 0 0 1px rgba(0,0,0,.14);"
+                  + "cursor:pointer;';"
+
+                  + "e.style.left=(x.l*100)+'%';"
+                  + "e.style.top=(x.t*100)+'%';"
+                  + "e.style.width=(x.w*100)+'%';"
+                  + "e.style.height=(x.h*100)+'%';"
+                  + "e.style.fontSize=fs+'px';"
+
+                  + "e.onclick=function(){"
+                  + "if(window.MT&&window.MT.showOrig){"
+                  + "window.MT.showOrig(x.en||'',x.ar||'');"
+                  + "}};"
+
                   + "d.appendChild(e);});"
-                  + "document.documentElement.appendChild(d);window.mtL.push({m:m,d:d});window.mtPlace();};";
+
+                  + "document.documentElement.appendChild(d);"
+                  + "window.mtL.push({m:m,d:d});"
+                  + "window.mtPlace();};";
 
               public class JsBridge {
+
                   @JavascriptInterface
-                  public void showOrig(final String en, final String ar) {
-                      runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
-                          .setTitle("النص الأصلي")
-                          .setMessage("EN:\n" + en + "\n\nAR:\n" + ar)
-                          .setPositiveButton("إغلاق", null)
-                          .show());
+                  public void showOrig(String en, String ar) {
+                      runOnUiThread(() -> {
+                          EditText correction = new EditText(MainActivity.this);
+                          correction.setText(ar);
+                          correction.setHint("اكتب الترجمة الصحيحة");
+                          correction.setPadding(30, 20, 30, 20);
+
+                          new AlertDialog.Builder(MainActivity.this)
+                              .setTitle("تصحيح وحفظ الترجمة")
+                              .setMessage("النص الأصلي:\n" + en +
+                                  "\n\nيمكنك تعديل الترجمة وحفظها لتتذكرها المانهوا.")
+                              .setView(correction)
+                              .setPositiveButton("حفظ", (dialog, which) -> {
+                                  String fixed = correction.getText()
+                                      .toString().trim();
+
+                                  if (!fixed.isEmpty()) {
+                                      characterMemory.save(
+                                          currentWork, en, fixed
+                                      );
+
+                                      Toast.makeText(
+                                          MainActivity.this,
+                                          "تم حفظ التصحيح",
+                                          Toast.LENGTH_SHORT
+                                      ).show();
+                                  }
+                              })
+                              .setNegativeButton("إغلاق", null)
+                              .show();
+                      });
                   }
               }
 
               @Override
               protected void onCreate(Bundle state) {
                   super.onCreate(state);
+
                   loadGlossary();
+
+                  characterMemory = new CharacterMemory(this);
+
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setFitsSystemWindows(true);
+
                   EditText url = new EditText(this);
                   url.setHint("الصق رابط الفصل");
                   url.setSingleLine(true);
+
+                  workName = new EditText(this);
+                  workName.setHint("اسم المانهوا (ضروري للذاكرة)");
+                  workName.setSingleLine(true);
+
                   LinearLayout row = new LinearLayout(this);
                   row.setOrientation(LinearLayout.HORIZONTAL);
+
                   Button open = new Button(this);
                   open.setText("افتح");
+
                   go = new Button(this);
                   go.setText("ترجم الفصل");
+
                   toggleLayer = new Button(this);
                   toggleLayer.setText("إخفاء");
+
                   row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));
                   row.addView(go, new LinearLayout.LayoutParams(0, -2, 2));
                   row.addView(toggleLayer, new LinearLayout.LayoutParams(0, -2, 1));
+
                   web = new WebView(this);
                   web.getSettings().setJavaScriptEnabled(true);
                   web.getSettings().setDomStorageEnabled(true);
+                  web.getSettings().setLoadsImagesAutomatically(true);
+
                   web.addJavascriptInterface(new JsBridge(), "MT");
                   web.setWebViewClient(new WebViewClient());
+
                   open.setOnClickListener(v -> {
                       String u = url.getText().toString().trim();
-                      if (!u.startsWith("http")) u = "https://" + u;
+
+                      if (u.isEmpty()) return;
+
+                      if (!u.startsWith("http://") &&
+                          !u.startsWith("https://")) {
+                          u = "https://" + u;
+                      }
+
                       web.loadUrl(u);
                   });
+
                   go.setOnClickListener(v -> start());
+
                   toggleLayer.setOnClickListener(v -> {
                       layerVisible = !layerVisible;
                       toggleLayer.setText(layerVisible ? "إخفاء" : "إظهار");
-                      web.evaluateJavascript("window.mtSetVis&&window.mtSetVis(" + layerVisible + ")", null);
+
+                      web.evaluateJavascript(
+                          "window.mtSetVis&&window.mtSetVis(" +
+                          layerVisible + ")",
+                          null
+                      );
                   });
+
                   root.addView(url);
+                  root.addView(workName);
                   root.addView(row);
-                  root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+                  root.addView(
+                      web,
+                      new LinearLayout.LayoutParams(-1, 0, 1)
+                  );
+
                   setContentView(root);
               }
 
               void loadGlossary() {
                   try (InputStream is = getAssets().open("glossary.json")) {
+
                       ByteArrayOutputStream out = new ByteArrayOutputStream();
                       byte[] buf = new byte[4096];
-                      for (int n; (n = is.read(buf)) > 0; ) out.write(buf, 0, n);
+
+                      for (int n; (n = is.read(buf)) > 0;) {
+                          out.write(buf, 0, n);
+                      }
+
                       JSONObject obj = new JSONObject(out.toString("UTF-8"));
+
                       JSONObject pre = obj.optJSONObject("pre_en");
+
                       if (pre != null) {
                           Iterator<String> it = pre.keys();
-                          while (it.hasNext()) { String k = it.next(); preEn.put(k.toLowerCase(Locale.ROOT), pre.optString(k, "")); }
+
+                          while (it.hasNext()) {
+                              String k = it.next();
+                              preEn.put(
+                                  k.toLowerCase(Locale.ROOT),
+                                  pre.optString(k, "")
+                              );
+                          }
                       }
+
                       JSONObject post = obj.optJSONObject("post_ar");
+
                       if (post != null) {
                           Iterator<String> it = post.keys();
-                          while (it.hasNext()) { String k = it.next(); postAr.put(k, post.optString(k, "")); }
+
+                          while (it.hasNext()) {
+                              String k = it.next();
+                              postAr.put(k, post.optString(k, ""));
+                          }
                       }
-                  } catch (Exception ignored) {}
+
+                  } catch (Exception e) {
+                      android.util.Log.e("MT", "Glossary error", e);
+                  }
               }
 
               @Override
               public void onBackPressed() {
-                  if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
               }
 
               void start() {
                   if (busy || web.getUrl() == null) return;
+
                   String page = web.getUrl();
                   String agent = web.getSettings().getUserAgentString();
+
+                  String work = workName.getText().toString().trim();
+
+                  if (work.isEmpty()) {
+                      Toast.makeText(
+                          this,
+                          "اكتب اسم المانهوا أولاً",
+                          Toast.LENGTH_LONG
+                      ).show();
+                      return;
+                  }
+
+                  currentWork = work.toLowerCase(Locale.ROOT);
+
                   layerVisible = true;
                   toggleLayer.setText("إخفاء");
+
                   web.evaluateJavascript(DRAW, null);
+
                   web.evaluateJavascript(LIST, json -> {
                       busy = true;
-                      new Thread(() -> work(json, page, agent)).start();
+                      new Thread(() -> work(
+                          json, page, agent, currentWork
+                      )).start();
                   });
               }
 
               void say(String s) {
-                  runOnUiThread(() -> go.setText(s));
+                  runOnUiThread(() -> {
+                      if (!isDestroyed()) go.setText(s);
+                  });
               }
 
               String cleanEn(String s) {
-                  s = s.replace("-\n", "").replace("\n", " ").toLowerCase(Locale.ROOT).trim();
+                  s = s.replace("-\n", " ")
+                       .replace("\n", " ")
+                       .toLowerCase(Locale.ROOT)
+                       .trim();
+
                   for (Map.Entry<String, String> e : preEn.entrySet()) {
-                      s = s.replaceAll("\\b" + Pattern.quote(e.getKey()) + "\\b", e.getValue());
+                      s = s.replaceAll(
+                          "\\b" + Pattern.quote(e.getKey()) + "\\b",
+                          Matcher.quoteReplacement(e.getValue())
+                      );
                   }
+
                   return s.replaceAll("\\s+", " ").trim();
               }
 
               String cleanAr(String s) {
                   if (s == null) return "";
+
                   s = s.replaceAll("\\s+([،.!?؟])", "$1");
+
                   for (Map.Entry<String, String> e : postAr.entrySet()) {
                       s = s.replace(e.getKey(), e.getValue());
                   }
+
                   return s.replaceAll("\\s+", " ").trim();
               }
 
               boolean hasOverlapX(Rect a, Rect b) {
                   int left = Math.max(a.left, b.left);
                   int right = Math.min(a.right, b.right);
+
                   if (right <= left) return false;
+
                   int minW = Math.min(a.width(), b.width());
+
                   return minW > 0 && (right - left) >= minW * 0.25;
               }
 
-              List<MergedBox> mergeBlocks(List<Text.TextBlock> blocks, int offsetY) {
+              List<MergedBox> mergeBlocks(
+                  List<Text.TextBlock> blocks,
+                  int offsetY
+              ) {
                   List<Text.TextBlock> valid = new ArrayList<>();
+
                   for (Text.TextBlock b : blocks) {
                       Rect r = b.getBoundingBox();
                       if (r == null) continue;
+
                       String t = cleanEn(b.getText());
+
                       if (!t.matches(".*[a-z]{2}.*")) continue;
-                      if (t.matches("[a-z]{1,3}") && !t.equals("no") && !t.equals("go")) continue;
+
+                      if (t.matches("[a-z]{1,3}") &&
+                          !t.equals("no") && !t.equals("go")) {
+                          continue;
+                      }
+
                       valid.add(b);
                   }
+
                   valid.sort((a, b) -> {
-                      Rect ra = a.getBoundingBox(), rb = b.getBoundingBox();
+                      Rect ra = a.getBoundingBox();
+                      Rect rb = b.getBoundingBox();
+
                       int dy = Integer.compare(ra.top, rb.top);
                       return dy != 0 ? dy : Integer.compare(ra.left, rb.left);
                   });
+
                   List<MergedBox> out = new ArrayList<>();
+
                   for (Text.TextBlock b : valid) {
                       Rect r = new Rect(b.getBoundingBox());
                       r.offset(0, offsetY);
+
                       String t = cleanEn(b.getText());
                       MergedBox target = null;
+
                       for (MergedBox m : out) {
                           int gapY = r.top - m.rect.bottom;
-                          int avgH = Math.max(18, (r.height() + m.rect.height()) / 2);
-                          if (gapY >= -avgH && gapY <= avgH * 1.15 && hasOverlapX(m.rect, r)) {
+                          int avgH = Math.max(
+                              18, (r.height() + m.rect.height()) / 2
+                          );
+
+                          if (gapY >= -avgH &&
+                              gapY <= avgH * 1.15 &&
+                              hasOverlapX(m.rect, r)) {
                               target = m;
                               break;
                           }
                       }
+
                       if (target != null) {
                           target.text.append(" ").append(t);
                           target.rect.union(r);
@@ -278,80 +728,217 @@ jobs:
                           out.add(new MergedBox(t, r));
                       }
                   }
+
                   return out;
               }
 
-              void work(String json, String page, String agent) {
-                  Translator tr = Translation.getClient(new TranslatorOptions.Builder()
-                      .setSourceLanguage(TranslateLanguage.ENGLISH)
-                      .setTargetLanguage(TranslateLanguage.ARABIC).build());
-                  TextRecognizer ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+              void work(
+                  String json,
+                  String page,
+                  String agent,
+                  String work
+              ) {
+                  Translator tr = null;
+                  TextRecognizer ocr = null;
                   int failed = 0;
+
                   try {
+                      tr = Translation.getClient(
+                          new TranslatorOptions.Builder()
+                              .setSourceLanguage(TranslateLanguage.ENGLISH)
+                              .setTargetLanguage(TranslateLanguage.ARABIC)
+                              .build()
+                      );
+
+                      ocr = TextRecognition.getClient(
+                          TextRecognizerOptions.DEFAULT_OPTIONS
+                      );
+
                       say("ينزل ملف اللغة...");
+
                       Tasks.await(tr.downloadModelIfNeeded());
+
                       JSONArray urls = new JSONArray(json);
+
                       for (int i = 0; i < urls.length() && !isDestroyed(); i++) {
                           say("يترجم " + (i + 1) + "/" + urls.length());
+
+                          Bitmap bmp = null;
+
                           try {
                               String u = urls.getString(i);
                               byte[] data = fetch(u, page, agent);
-                              Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
-                              if (bmp == null || bmp.getWidth() < 400 || bmp.getHeight() < 300) continue;
-                              float W = bmp.getWidth(), H = bmp.getHeight();
+
+                              bmp = BitmapFactory.decodeByteArray(
+                                  data, 0, data.length
+                              );
+
+                              if (bmp == null ||
+                                  bmp.getWidth() < 400 ||
+                                  bmp.getHeight() < 300) {
+                                  continue;
+                              }
+
+                              float W = bmp.getWidth();
+                              float H = bmp.getHeight();
+
                               JSONArray boxes = new JSONArray();
+
                               for (int y = 0; y < bmp.getHeight(); y += 1600) {
                                   int h = Math.min(1600, bmp.getHeight() - y);
-                                  Bitmap part = Bitmap.createBitmap(bmp, 0, y, bmp.getWidth(), h);
-                                  Text text = Tasks.await(ocr.process(InputImage.fromBitmap(part, 0)));
-                                  List<MergedBox> merged = mergeBlocks(text.getTextBlocks(), y);
-                                  for (MergedBox m : merged) {
-                                      String orig = m.text.toString();
-                                      String ar = cleanAr(Tasks.await(tr.translate(orig)));
-                                      Rect r = m.rect;
-                                      boxes.put(new JSONObject()
-                                          .put("ar", ar)
-                                          .put("en", orig)
-                                          .put("l", r.left / W).put("t", r.top / H)
-                                          .put("w", r.width() / W).put("h", r.height() / H));
+
+                                  Bitmap part = Bitmap.createBitmap(
+                                      bmp, 0, y, bmp.getWidth(), h
+                                  );
+
+                                  try {
+                                      Text text = Tasks.await(
+                                          ocr.process(
+                                              InputImage.fromBitmap(part, 0)
+                                          )
+                                      );
+
+                                      List<MergedBox> merged = mergeBlocks(
+                                          text.getTextBlocks(), y
+                                      );
+
+                                      for (MergedBox m : merged) {
+                                          String orig = m.text.toString();
+
+                                          // ابحث في ذاكرة المانهوا أولاً
+                                          String saved = characterMemory.get(
+                                              work, orig
+                                          );
+
+                                          String ar;
+
+                                          if (saved != null) {
+                                              ar = saved;
+                                          } else {
+                                              ar = cleanAr(
+                                                  Tasks.await(tr.translate(orig))
+                                              );
+                                          }
+
+                                          if (ar.isEmpty()) continue;
+
+                                          Rect r = m.rect;
+
+                                          boxes.put(
+                                              new JSONObject()
+                                                  .put("ar", ar)
+                                                  .put("en", orig)
+                                                  .put("l", r.left / W)
+                                                  .put("t", r.top / H)
+                                                  .put("w", r.width() / W)
+                                                  .put("h", r.height() / H)
+                                          );
+                                      }
+
+                                  } finally {
+                                      part.recycle();
                                   }
                               }
+
                               if (boxes.length() == 0) continue;
-                              String js = "window.mtDraw&&window.mtDraw(" + i + "," + JSONObject.quote(u) + "," + boxes + ")";
-                              runOnUiThread(() -> web.evaluateJavascript(js, null));
+
+                              String js =
+                                  "window.mtDraw&&window.mtDraw(" +
+                                  i + "," +
+                                  JSONObject.quote(u) + "," +
+                                  boxes.toString() + ")";
+
+                              runOnUiThread(() -> {
+                                  if (!isDestroyed()) {
+                                      web.evaluateJavascript(js, null);
+                                  }
+                              });
+
                           } catch (Exception e) {
                               failed++;
+
+                              android.util.Log.e(
+                                  "MT", "Image translation failed", e
+                              );
+
+                          } finally {
+                              if (bmp != null && !bmp.isRecycled()) {
+                                  bmp.recycle();
+                              }
                           }
                       }
-                      say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");
+
+                      say(
+                          failed == 0
+                          ? "خلص ✓"
+                          : "خلص، وتعذرت " + failed + " صور"
+                      );
+
                   } catch (Exception e) {
+                      android.util.Log.e("MT", "Translation error", e);
                       say("خطأ: " + e.getMessage());
+
                   } finally {
-                      tr.close();
-                      ocr.close();
+                      if (tr != null) tr.close();
+                      if (ocr != null) ocr.close();
+
                       busy = false;
                   }
               }
 
-              byte[] fetch(String u, String page, String agent) throws IOException {
-                  HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+              byte[] fetch(String u, String page, String agent)
+                  throws IOException {
+
+                  HttpURLConnection c =
+                      (HttpURLConnection) new URL(u).openConnection();
+
                   c.setConnectTimeout(20000);
                   c.setReadTimeout(30000);
+                  c.setInstanceFollowRedirects(true);
+
                   c.setRequestProperty("User-Agent", agent);
                   c.setRequestProperty("Referer", page);
+                  c.setRequestProperty("Accept", "image/*,*/*");
+
                   String cookie = CookieManager.getInstance().getCookie(u);
-                  if (cookie != null) c.setRequestProperty("Cookie", cookie);
-                  try (InputStream in = c.getInputStream()) {
-                      ByteArrayOutputStream out = new ByteArrayOutputStream();
-                      byte[] buf = new byte[16384];
-                      for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
-                      return out.toByteArray();
+
+                  if (cookie != null) {
+                      c.setRequestProperty("Cookie", cookie);
+                  }
+
+                  try {
+                      int code = c.getResponseCode();
+
+                      if (code < 200 || code >= 300) {
+                          throw new IOException("HTTP error: " + code);
+                      }
+
+                      try (
+                          InputStream in = c.getInputStream();
+                          ByteArrayOutputStream out = new ByteArrayOutputStream()
+                      ) {
+                          byte[] buf = new byte[16384];
+
+                          for (int n; (n = in.read(buf)) > 0;) {
+                              out.write(buf, 0, n);
+                          }
+
+                          return out.toByteArray();
+                      }
+
+                  } finally {
+                      c.disconnect();
                   }
               }
           }
           EOF
-      - run: gradle :app:assembleDebug --rerun-tasks --stacktrace
-      - uses: actions/upload-artifact@v4
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
           name: manhwa-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
