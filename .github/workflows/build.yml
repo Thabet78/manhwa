@@ -81,6 +81,7 @@ jobs:
           import java.io.*;
           import java.net.*;
           import java.util.*;
+          import java.util.regex.Pattern;
           import org.json.*;
 
           public class MainActivity extends Activity {
@@ -219,7 +220,7 @@ jobs:
               String cleanEn(String s) {
                   s = s.replace("-\n", "").replace("\n", " ").toLowerCase(Locale.ROOT).trim();
                   for (Map.Entry<String, String> e : preEn.entrySet()) {
-                      s = s.replaceAll("\\b" + java.util.regex.Pattern.quote(e.getKey()) + "\\b", e.getValue());
+                      s = s.replaceAll("\\b" + Pattern.quote(e.getKey()) + "\\b", e.getValue());
                   }
                   return s.replaceAll("\\s+", " ").trim();
               }
@@ -349,7 +350,7 @@ jobs:
               }
           }
           EOF
-      - run: gradle :app:assembleDebug
+      - run: gradle :app:assembleDebug --rerun-tasks --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: manhwa-apk
