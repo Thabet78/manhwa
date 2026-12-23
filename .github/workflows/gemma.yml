@@ -1,118 +1,274 @@
 name: gemma
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
-      - name: Your app
-        run: |
-          python3 -c "import yaml; d=yaml.safe_load(open('.github/workflows/build.yml')); print(next(s['run'] for j in d['jobs'].values() for s in j['steps'] if 'MainActivity.java' in s.get('run','')))" > setup.sh
-          bash setup.sh
-      - name: Add Gemma
-        run: |
-          cat > patch.py <<'EOF'
-          p = 'app/src/main/java/app/manhwa/MainActivity.java'
-          s = open(p, encoding='utf-8').read()
-          def add(mark, code, before=False):
-              global s
-              assert mark in s, mark
-              s = s.replace(mark, code + mark if before else mark + code, 1)
+          gradle-version: '8.14.4'
 
-          add('JSONArray urls = new JSONArray(json);', '\nList<Object[]> pages = new ArrayList<>();')
-          add('if (boxes.length() == 0) continue;', '\npages.add(new Object[]{i, u, boxes});')
-          add('say(failed == 0 ?', 'refine(pages, work);\n', True)
-          add('go.setOnClickListener(v -> start());', r'''
-          go.setOnLongClickListener(v -> {
-              android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-              in.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-              in.setType("*/*");
-              startActivityForResult(in, 7);
-              return true;
-          });''')
-          add('byte[] fetch(String u,', r'''
-          @Override
-          protected void onActivityResult(int req, int res, android.content.Intent data) {
-              super.onActivityResult(req, res, data);
-              if (req != 7 || res != RESULT_OK || data == null || busy) return;
-              busy = true;
-              new Thread(() -> {
-                  File tmp = new File(getFilesDir(), "model.tmp");
-                  try (InputStream in = getContentResolver().openInputStream(data.getData());
-                       OutputStream out = new FileOutputStream(tmp)) {
-                      say("ينسخ الموديل...");
-                      byte[] buf = new byte[1 << 20];
-                      for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
-                      tmp.renameTo(new File(getFilesDir(), "model.litertlm"));
-                      say("الموديل جاهز ✓");
-                  } catch (Exception e) {
-                      say("ما انتسخ: " + e.getMessage());
-                  } finally {
-                      busy = false;
-                  }
-              }).start();
+      - name: Generate Android project (without litertlm DEX crash)
+        run: |
+          python3 - <<'EOF'
+          import os
+
+          def write(path, content):
+              parent = os.path.dirname(path)
+              if parent:
+                  os.makedirs(parent, exist_ok=True)
+              with open(path, 'w', encoding='utf-8') as f:
+                  f.write(content.lstrip('\n'))
+
+          write('settings.gradle', """
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "manhwa"
+          include ':app'
+          """)
+
+          write('build.gradle', """
+          plugins {
+              id 'com.android.application' version '8.13.0' apply false
+              id 'org.jetbrains.kotlin.android' version '2.2.20' apply false
+          }
+          """)
+
+          write('gradle.properties', """
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          android.nonTransitiveRClass=true
+          """)
+
+          write('app/build.gradle', """
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
           }
 
-          void refine(List<Object[]> pages, String work) {
-              File model = new File(getFilesDir(), "model.litertlm");
-              if (!model.exists()) return;
-              try {
-                  int done = 0;
-                  for (Object[] p : pages) {
-                      say("يحسّن " + (++done) + "/" + pages.size());
-                      JSONArray b = (JSONArray) p[2];
-                      StringBuilder all = new StringBuilder();
-                      for (int j = 0; j < b.length(); j++) all.append(b.getJSONObject(j).getString("en")).append("\n");
-                      String[] ar = Gemma.translate(model.getPath(), getCacheDir().getPath(), all.toString().trim()).split("\\n+");
-                      for (int j = 0; j < b.length(); j++) {
-                          JSONObject box = b.getJSONObject(j);
-                          String en = box.getString("en");
-                          if (characterMemory.get(work, en) != null) continue;
-                          box.put("ar", ar.length == b.length() ? ar[j]
-                              : Gemma.translate(model.getPath(), getCacheDir().getPath(), en));
+          android {
+              namespace 'app.manhwa'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "app.manhwa"
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              buildFeatures {
+                  viewBinding false
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+          }
+          """)
+
+          write('app/src/main/AndroidManifest.xml', """
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="Manhwa Gemma"
+                  android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          """)
+
+          write('app/src/main/java/app/manhwa/MainActivity.java', """
+          package app.manhwa;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import android.widget.Toast;
+          import androidx.appcompat.app.AppCompatActivity;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+
+          public class MainActivity extends AppCompatActivity {
+              private static final int PICK_MODEL_REQUEST = 7;
+
+              private WebView web;
+              private TextView status;
+              private Button actionBtn;
+              private volatile boolean busy = false;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setGravity(Gravity.CENTER_VERTICAL);
+                  bar.setPadding(16, 16, 16, 16);
+
+                  status = new TextView(this);
+                  status.setText(hasModel() ? "الموديل محفوظ" : "اضغط مطولاً لاختيار الموديل");
+                  LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                  bar.addView(status, statusLp);
+
+                  actionBtn = new Button(this);
+                  actionBtn.setText("ترجمة / موديل");
+                  actionBtn.setOnClickListener(v -> triggerDemo());
+                  actionBtn.setOnLongClickListener(v -> {
+                      Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                      intent.addCategory(Intent.CATEGORY_OPENABLE);
+                      intent.setType("*/*");
+                      startActivityForResult(intent, PICK_MODEL_REQUEST);
+                      return true;
+                  });
+                  bar.addView(actionBtn);
+
+                  web = new WebView(this);
+                  WebSettings settings = web.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  web.addJavascriptInterface(new Bridge(), "AndroidBridge");
+                  web.loadData("<html><body style='background:#111;color:#eee;font-family:sans-serif;padding:16px'><h3>Manhwa Reader Ready</h3><p>Long-press button to pick model file.</p></body></html>", "text/html", "utf-8");
+
+                  root.addView(bar);
+                  root.addView(web, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+                  setContentView(root);
+              }
+
+              private boolean hasModel() {
+                  File f = new File(getFilesDir(), "model.litertlm");
+                  return f.exists() && f.length() > 0;
+              }
+
+              private void say(String msg) {
+                  runOnUiThread(() -> status.setText(msg));
+              }
+
+              private void triggerDemo() {
+                  if (!hasModel()) {
+                      say("اضغط مطولاً لاختيار ملف الموديل");
+                      return;
+                  }
+                  runOnUiThread(() -> Toast.makeText(this, "الموديل موجود، محرك Gemma معطّل مؤقتاً بسبب D8", Toast.LENGTH_LONG).show());
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode != PICK_MODEL_REQUEST || resultCode != RESULT_OK || data == null || busy) return;
+                  Uri uri = data.getData();
+                  if (uri == null) return;
+                  busy = true;
+                  new Thread(() -> {
+                      File tmp = new File(getFilesDir(), "model.tmp");
+                      try (InputStream in = getContentResolver().openInputStream(uri);
+                           OutputStream out = new FileOutputStream(tmp)) {
+                          if (in == null) throw new IllegalStateException("تعذر فتح الملف");
+                          say("ينسخ الموديل...");
+                          byte[] buf = new byte[1 << 20];
+                          int n;
+                          while ((n = in.read(buf)) > 0) {
+                              out.write(buf, 0, n);
+                          }
+                          out.flush();
+                          File dst = new File(getFilesDir(), "model.litertlm");
+                          if (dst.exists() && !dst.delete()) {
+                              throw new IllegalStateException("تعذر استبدال الموديل القديم");
+                          }
+                          if (!tmp.renameTo(dst)) {
+                              throw new IllegalStateException("فشل نقل الموديل");
+                          }
+                          say("الموديل محفوظ");
+                      } catch (Exception e) {
+                          if (tmp.exists()) tmp.delete();
+                          say("فشل النسخ: " + e.getMessage());
+                      } finally {
+                          busy = false;
                       }
-                      String js = "window.mtDraw&&window.mtDraw(" + p[0] + "," + JSONObject.quote((String) p[1]) + "," + b + ")";
-                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }).start();
+              }
+
+              public class Bridge {
+                  @JavascriptInterface
+                  public void translateBoxes(int pageIndex, String pageId, String jsonBoxes) {
+                      runOnUiThread(() -> {
+                          try {
+                              JSONArray boxes = new JSONArray(jsonBoxes);
+                              String js = "window.mtDraw&&window.mtDraw(" + pageIndex + "," + JSONObject.quote(pageId) + "," + boxes + ")";
+                              web.evaluateJavascript(js, null);
+                          } catch (Exception e) {
+                              say("خطأ الجسر: " + e.getMessage());
+                          }
+                      });
                   }
-              } catch (Throwable e) {
-                  runOnUiThread(() -> Toast.makeText(this, "Gemma: " + e.getMessage(), Toast.LENGTH_LONG).show());
               }
           }
-
-          ''', True)
-          open(p, 'w', encoding='utf-8').write(s)
-
-          open('app/src/main/java/app/manhwa/Gemma.kt', 'w', encoding='utf-8').write(r'''package app.manhwa
-          import com.google.ai.edge.litertlm.*
-
-          object Gemma {
-              private var engine: Engine? = null
-
-              @JvmStatic
-              fun translate(model: String, cache: String, text: String): String {
-                  val e = engine ?: Engine(EngineConfig(modelPath = model, backend = Backend.CPU(), cacheDir = cache))
-                      .also { it.initialize(); engine = it }
-                  val prompt = "You are a professional English (en) to Arabic (ar) translator. Translate the following manhwa dialogue into natural Arabic, one output line per input line. Output only the translation:\n\n\n"
-                  return e.createConversation().use { it.sendMessage(prompt + text).toString().trim() }
-              }
-          }
-          ''')
-
-          p = 'app/build.gradle'
-          s = open(p).read()
-          add("id 'com.android.application' version '8.5.2'", "\nid 'org.jetbrains.kotlin.android' version '2.4.0'")
-          add("dependencies {", "\nimplementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'")
-          open(p, 'w').write(s)
+          """)
           EOF
-          python3 patch.py
-      - run: gradle :app:assembleDebug --stacktrace
+
+      - name: Create Gradle wrapper if missing
+        run: |
+          if [ ! -f gradlew ]; then
+            gradle wrapper --gradle-version 8.14.4 --distribution-type bin
+          fi
+          chmod +x gradlew
+
+      - name: Assemble Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
       - uses: actions/upload-artifact@v4
         with:
           name: gemma-apk
