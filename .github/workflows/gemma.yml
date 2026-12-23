@@ -1,0 +1,119 @@
+name: gemma
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Your app
+        run: |
+          python3 -c "import yaml; d=yaml.safe_load(open('.github/workflows/build.yml')); print(next(s['run'] for j in d['jobs'].values() for s in j['steps'] if 'MainActivity.java' in s.get('run','')))" > setup.sh
+          bash setup.sh
+      - name: Add Gemma
+        run: |
+          cat > patch.py <<'EOF'
+          p = 'app/src/main/java/app/manhwa/MainActivity.java'
+          s = open(p, encoding='utf-8').read()
+          def add(mark, code, before=False):
+              global s
+              assert mark in s, mark
+              s = s.replace(mark, code + mark if before else mark + code, 1)
+
+          add('JSONArray urls = new JSONArray(json);', '\nList<Object[]> pages = new ArrayList<>();')
+          add('if (boxes.length() == 0) continue;', '\npages.add(new Object[]{i, u, boxes});')
+          add('say(failed == 0 ?', 'refine(pages, work);\n', True)
+          add('go.setOnClickListener(v -> start());', r'''
+          go.setOnLongClickListener(v -> {
+              android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+              in.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+              in.setType("*/*");
+              startActivityForResult(in, 7);
+              return true;
+          });''')
+          add('byte[] fetch(String u,', r'''
+          @Override
+          protected void onActivityResult(int req, int res, android.content.Intent data) {
+              super.onActivityResult(req, res, data);
+              if (req != 7 || res != RESULT_OK || data == null || busy) return;
+              busy = true;
+              new Thread(() -> {
+                  File tmp = new File(getFilesDir(), "model.tmp");
+                  try (InputStream in = getContentResolver().openInputStream(data.getData());
+                       OutputStream out = new FileOutputStream(tmp)) {
+                      say("ينسخ الموديل...");
+                      byte[] buf = new byte[1 << 20];
+                      for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
+                      tmp.renameTo(new File(getFilesDir(), "model.litertlm"));
+                      say("الموديل جاهز ✓");
+                  } catch (Exception e) {
+                      say("ما انتسخ: " + e.getMessage());
+                  } finally {
+                      busy = false;
+                  }
+              }).start();
+          }
+
+          void refine(List<Object[]> pages, String work) {
+              File model = new File(getFilesDir(), "model.litertlm");
+              if (!model.exists()) return;
+              try {
+                  int done = 0;
+                  for (Object[] p : pages) {
+                      say("يحسّن " + (++done) + "/" + pages.size());
+                      JSONArray b = (JSONArray) p[2];
+                      StringBuilder all = new StringBuilder();
+                      for (int j = 0; j < b.length(); j++) all.append(b.getJSONObject(j).getString("en")).append("\n");
+                      String[] ar = Gemma.translate(model.getPath(), getCacheDir().getPath(), all.toString().trim()).split("\\n+");
+                      for (int j = 0; j < b.length(); j++) {
+                          JSONObject box = b.getJSONObject(j);
+                          String en = box.getString("en");
+                          if (characterMemory.get(work, en) != null) continue;
+                          box.put("ar", ar.length == b.length() ? ar[j]
+                              : Gemma.translate(model.getPath(), getCacheDir().getPath(), en));
+                      }
+                      String js = "window.mtDraw&&window.mtDraw(" + p[0] + "," + JSONObject.quote((String) p[1]) + "," + b + ")";
+                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  }
+              } catch (Throwable e) {
+                  runOnUiThread(() -> Toast.makeText(this, "Gemma: " + e.getMessage(), Toast.LENGTH_LONG).show());
+              }
+          }
+
+          ''', True)
+          open(p, 'w', encoding='utf-8').write(s)
+
+          open('app/src/main/java/app/manhwa/Gemma.kt', 'w', encoding='utf-8').write(r'''package app.manhwa
+          import com.google.ai.edge.litertlm.*
+
+          object Gemma {
+              private var engine: Engine? = null
+
+              @JvmStatic
+              fun translate(model: String, cache: String, text: String): String {
+                  val e = engine ?: Engine(EngineConfig(modelPath = model, backend = Backend.CPU(), cacheDir = cache))
+                      .also { it.initialize(); engine = it }
+                  val prompt = "You are a professional English (en) to Arabic (ar) translator. Translate the following manhwa dialogue into natural Arabic, one output line per input line. Output only the translation:\n\n\n"
+                  return e.createConversation().use { it.sendMessage(prompt + text).toString().trim() }
+              }
+          }
+          ''')
+
+          p = 'app/build.gradle'
+          s = open(p).read()
+          add("id 'com.android.application' version '8.5.2'", "\nid 'org.jetbrains.kotlin.android' version '2.4.0'")
+          add("dependencies {", "\nimplementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'")
+          open(p, 'w').write(s)
+          EOF
+          python3 patch.py
+      - run: gradle :app:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gemma-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
