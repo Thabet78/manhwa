@@ -1,120 +1,1138 @@
-name: gemma
-on: [push, workflow_dispatch]
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
 jobs:
   apk:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14.4'
-      - name: Your app
-        run: |
-          python3 -c "import yaml; d=yaml.safe_load(open('.github/workflows/build.yml')); print(next(s['run'] for j in d['jobs'].values() for s in j['steps'] if 'MainActivity.java' in s.get('run','')))" > setup.sh
-          bash setup.sh
-      - name: Add Gemma
-        run: |
-          cat > patch.py <<'EOF'
-          p = 'app/src/main/java/app/manhwa/MainActivity.java'
-          s = open(p, encoding='utf-8').read()
-          def add(mark, code, before=False):
-              global s
-              assert mark in s, mark
-              s = s.replace(mark, code + mark if before else mark + code, 1)
 
-          add('JSONArray urls = new JSONArray(json);', '\nList<Object[]> pages = new ArrayList<>();')
-          add('if (boxes.length() == 0) continue;', '\npages.add(new Object[]{i, u, boxes});')
-          add('say(failed == 0 ?', 'refine(pages, work);\n', True)
-          add('go.setOnClickListener(v -> start());', r'''
-          go.setOnLongClickListener(v -> {
-              android.content.Intent in = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
-              in.addCategory(android.content.Intent.CATEGORY_OPENABLE);
-              in.setType("*/*");
-              startActivityForResult(in, 7);
-              return true;
-          });''')
-          add('byte[] fetch(String u,', r'''
-          @Override
-          protected void onActivityResult(int req, int res, android.content.Intent data) {
-              super.onActivityResult(req, res, data);
-              if (req != 7 || res != RESULT_OK || data == null || busy) return;
-              busy = true;
-              new Thread(() -> {
-                  File tmp = new File(getFilesDir(), "model.tmp");
-                  try (InputStream in = getContentResolver().openInputStream(data.getData());
-                       OutputStream out = new FileOutputStream(tmp)) {
-                      say("ينسخ الموديل...");
-                      byte[] buf = new byte[1 << 20];
-                      for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
-                      tmp.renameTo(new File(getFilesDir(), "model.litertlm"));
-                      say("الموديل جاهز ✓");
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Create Android project
+        shell: bash
+        run: |
+          mkdir -p app/src/main/java/app/manhwa
+          mkdir -p app/src/main/assets
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = 'ManhwaTranslator'
+          include ':app'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx5g -Dfile.encoding=UTF-8
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2'
+              id 'org.jetbrains.kotlin.android' version '2.4.20'
+          }
+
+          android {
+              namespace 'app.manhwa'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'app.manhwa'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 2
+                  versionName '2.0-Gemma'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              buildTypes {
+                  debug {
+                      minifyEnabled false
+                  }
+              }
+          }
+
+          dependencies {
+              // OCR فقط؛ ترجمة ML Kit أزيلت واستُبدلت بـ TranslateGemma.
+              implementation 'com.google.mlkit:text-recognition:16.0.1'
+
+              // LiteRT-LM لتشغيل ملف .litertlm محلياً على الهاتف.
+              implementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'
+          }
+          EOF
+
+          cat > app/proguard-rules.pro <<'EOF'
+          -keep class com.google.ai.edge.litertlm.** { *; }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.INTERNET"/>
+
+              <application
+                  android:label="مترجم المانهوا"
+                  android:icon="@android:drawable/sym_def_app_icon"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/assets/glossary.json <<'EOF'
+          {
+            "pre_en": {
+              "all of a sudden": "suddenly",
+              "out of nowhere": "unexpectedly",
+              "no matter what": "regardless of what happens",
+              "make up your mind": "make your decision",
+              "keep your eyes open": "stay alert",
+              "watch your back": "be careful",
+              "what the hell": "what on earth",
+              "what the heck": "what on earth",
+              "as a matter of fact": "in fact",
+              "in the first place": "originally",
+              "for the time being": "for now",
+              "at the very least": "at least",
+              "on the other hand": "however",
+              "as far as i know": "to my knowledge",
+              "as soon as possible": "as quickly as possible",
+              "give up": "surrender",
+              "calm down": "relax",
+              "look out": "be careful",
+              "come on": "hurry up",
+              "get out of here": "leave this place",
+              "hold on": "wait",
+              "take care": "be careful",
+              "young master": "young lord",
+              "young lady": "young noblewoman",
+              "master of the house": "head of the household",
+              "head of the family": "family leader",
+              "family head": "family leader",
+              "inner thoughts": "private thoughts",
+              "deep inside": "deep within",
+              "he'll": "he will",
+              "she'll": "she will",
+              "they'll": "they will",
+              "you'll": "you will",
+              "i'll": "i will",
+              "we'll": "we will",
+              "he'd": "he would",
+              "she'd": "she would",
+              "they'd": "they would",
+              "i'm": "i am",
+              "you're": "you are",
+              "they're": "they are",
+              "we're": "we are",
+              "it's": "it is",
+              "that's": "that is",
+              "there's": "there is",
+              "what's": "what is",
+              "who's": "who is",
+              "don't": "do not",
+              "doesn't": "does not",
+              "didn't": "did not",
+              "can't": "cannot",
+              "couldn't": "could not",
+              "wouldn't": "would not",
+              "shouldn't": "should not",
+              "won't": "will not",
+              "isn't": "is not",
+              "aren't": "are not",
+              "wasn't": "was not",
+              "weren't": "were not",
+              "haven't": "have not",
+              "hasn't": "has not",
+              "hadn't": "had not"
+            },
+            "post_ar": {
+              "في أي حال": "على أي حال",
+              "في الحقيقة": "في الواقع",
+              "من العدم": "فجأة",
+              "بكل تأكيد": "بالتأكيد",
+              "في هذه اللحظة": "الآن",
+              "في نفس الوقت": "في الوقت نفسه",
+              "لا أستطيع أن": "لا يمكنني أن",
+              "لا يمكنني أن أفعل": "لا أستطيع فعل",
+              "الأفكار الداخلية": "الأفكار الدفينة",
+              "الأفكار في الداخل": "الأفكار الدفينة",
+              "اتخذ قرارك": "احسم أمرك",
+              "راقب ظهرك": "احذر مما حولك",
+              "اهدأ": "تمهّل",
+              "انتظر لحظة": "انتظر قليلاً"
+            }
+          }
+          EOF
+
+          cat > app/src/main/java/app/manhwa/GemmaRuntime.kt <<'EOF'
+          package app.manhwa
+
+          import android.content.Context
+          import com.google.ai.edge.litertlm.Backend
+          import com.google.ai.edge.litertlm.Contents
+          import com.google.ai.edge.litertlm.ConversationConfig
+          import com.google.ai.edge.litertlm.Engine
+          import com.google.ai.edge.litertlm.EngineConfig
+          import java.util.concurrent.Callable
+          import java.util.concurrent.Executors
+          import java.util.concurrent.TimeUnit
+
+          class GemmaRuntime(context: Context) {
+
+              fun interface LoadCallback {
+                  fun onResult(success: Boolean, message: String)
+              }
+
+              private val appContext = context.applicationContext
+              private val executor = Executors.newSingleThreadExecutor()
+              @Volatile private var engine: Engine? = null
+              @Volatile private var ready = false
+              @Volatile private var closed = false
+
+              fun isReady(): Boolean = ready
+
+              fun load(modelPath: String, callback: LoadCallback) {
+                  if (closed) {
+                      callback.onResult(false, "محرك الترجمة مغلق")
+                      return
+                  }
+
+                  executor.execute {
+                      try {
+                          ready = false
+
+                          // لا نخزن المحرك إلا بعد نجاح initialize.
+                          engine?.close()
+                          engine = null
+
+                          val candidate = Engine(
+                              EngineConfig(
+                                  modelPath = modelPath,
+                                  backend = Backend.CPU(),
+                                  cacheDir = appContext.cacheDir.absolutePath
+                              )
+                          )
+
+                          candidate.initialize()
+                          engine = candidate
+                          ready = true
+                          callback.onResult(true, "تم تحميل TranslateGemma بنجاح")
+                      } catch (t: Throwable) {
+                          ready = false
+                          callback.onResult(
+                              false,
+                              t.message ?: t.javaClass.simpleName
+                          )
+                      }
+                  }
+              }
+
+              // تستدعى من عامل الترجمة الخلفي في MainActivity، لا من واجهة الهاتف.
+              fun translateBlocking(text: String): String {
+                  if (!ready) {
+                      throw IllegalStateException("حمّل نموذج Gemma أولاً")
+                  }
+
+                  return executor.submit(Callable {
+                      val activeEngine = engine
+                          ?: throw IllegalStateException("محرك Gemma غير جاهز")
+
+                      val conversation = activeEngine.createConversation(
+                          ConversationConfig(
+                              systemInstruction = Contents.of(
+                                  "You are a professional manhwa and comic translator. " +
+                                  "Translate English into natural, clear Arabic. " +
+                                  "Preserve the exact meaning, names, pronouns, tone, " +
+                                  "and dialogue style. Do not explain, summarize, or add text. " +
+                                  "Return only the Arabic translation."
+                              )
+                          )
+                      )
+
+                      try {
+                          val safeText = text
+                              .replace("</text>", "< /text>")
+                              .replace("\u0000", "")
+
+                          val prompt =
+                              "<src>en</src><dst>ar</dst><text>$safeText</text>"
+
+                          conversation.sendMessage(prompt).toString().trim()
+                      } finally {
+                          conversation.close()
+                      }
+                  }).get(10, TimeUnit.MINUTES)
+              }
+
+              fun close() {
+                  if (closed) return
+                  closed = true
+
+                  try {
+                      executor.execute {
+                          try {
+                              engine?.close()
+                          } catch (_: Exception) {
+                          } finally {
+                              engine = null
+                              ready = false
+                              executor.shutdown()
+                          }
+                      }
+                  } catch (_: Exception) {
+                      executor.shutdown()
+                  }
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/app/manhwa/MainActivity.java <<'EOF'
+          package app.manhwa;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.database.Cursor;
+          import android.database.sqlite.SQLiteDatabase;
+          import android.database.sqlite.SQLiteOpenHelper;
+          import android.graphics.*;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.os.StatFs;
+          import android.provider.OpenableColumns;
+          import android.view.Gravity;
+          import android.view.MotionEvent;
+          import android.view.View;
+          import android.webkit.*;
+          import android.widget.*;
+
+          import com.google.android.gms.tasks.Tasks;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.*;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+          import java.io.*;
+          import java.net.*;
+          import java.util.*;
+          import java.util.regex.*;
+
+          import org.json.*;
+
+          public class MainActivity extends Activity {
+
+              private static final int PICK_MODEL_REQUEST = 2301;
+
+              WebView web;
+              Button go, toggleLayer, modelButton;
+              EditText workName;
+              LinearLayout topBar;
+              TextView bubble;
+
+              volatile boolean busy = false;
+              boolean layerVisible = true;
+
+              final Map<String, String> preEn = new LinkedHashMap<>();
+              final Map<String, String> postAr = new LinkedHashMap<>();
+
+              CharacterMemory characterMemory;
+              GemmaRuntime gemma;
+              String modelPath;
+              String currentWork = "default";
+
+              static class CharacterMemory extends SQLiteOpenHelper {
+
+                  CharacterMemory(Activity context) {
+                      super(context, "character_memory.db", null, 1);
+                  }
+
+                  @Override
+                  public void onCreate(SQLiteDatabase db) {
+                      db.execSQL(
+                          "CREATE TABLE characters (" +
+                          "work TEXT NOT NULL," +
+                          "original TEXT NOT NULL," +
+                          "arabic TEXT NOT NULL," +
+                          "frequency INTEGER DEFAULT 1," +
+                          "PRIMARY KEY(work, original))"
+                      );
+                  }
+
+                  @Override
+                  public void onUpgrade(
+                      SQLiteDatabase db, int oldVersion, int newVersion
+                  ) {}
+
+                  synchronized void save(
+                      String work, String original, String arabic
+                  ) {
+                      if (work == null || original == null || arabic == null)
+                          return;
+
+                      work = work.trim().toLowerCase(Locale.ROOT);
+                      original = original.trim().toLowerCase(Locale.ROOT);
+                      arabic = arabic.trim();
+
+                      if (work.isEmpty() || original.isEmpty()
+                          || arabic.isEmpty()) return;
+
+                      SQLiteDatabase db = getWritableDatabase();
+                      boolean exists = false;
+
+                      try (Cursor c = db.rawQuery(
+                          "SELECT frequency FROM characters " +
+                          "WHERE work=? AND original=?",
+                          new String[]{work, original}
+                      )) {
+                          exists = c.moveToFirst();
+                      }
+
+                      if (exists) {
+                          db.execSQL(
+                              "UPDATE characters SET arabic=?, " +
+                              "frequency=frequency+1 " +
+                              "WHERE work=? AND original=?",
+                              new Object[]{arabic, work, original}
+                          );
+                      } else {
+                          ContentValues values = new ContentValues();
+                          values.put("work", work);
+                          values.put("original", original);
+                          values.put("arabic", arabic);
+                          values.put("frequency", 1);
+
+                          db.insertWithOnConflict(
+                              "characters",
+                              null,
+                              values,
+                              SQLiteDatabase.CONFLICT_REPLACE
+                          );
+                      }
+                  }
+
+                  synchronized String get(String work, String original) {
+                      if (work == null || original == null) return null;
+
+                      work = work.trim().toLowerCase(Locale.ROOT);
+                      original = original.trim().toLowerCase(Locale.ROOT);
+
+                      try (Cursor c = getReadableDatabase().rawQuery(
+                          "SELECT arabic FROM characters " +
+                          "WHERE work=? AND original=?",
+                          new String[]{work, original}
+                      )) {
+                          if (c.moveToFirst()) return c.getString(0);
+                      }
+                      return null;
+                  }
+              }
+
+              static class BoxItem {
+                  final String text;
+                  final Rect rect;
+
+                  BoxItem(String text, Rect rect) {
+                      this.text = text;
+                      this.rect = new Rect(rect);
+                  }
+              }
+
+              static final String LIST =
+                  "(function(){var a=[];"
+                  + "document.querySelectorAll('img').forEach(function(m){"
+                  + "try{"
+                  + "var u=m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src;"
+                  + "if(!u)return;"
+                  + "u=new URL(u,location.href).href;"
+                  + "if(!/^https?:\\/\\//i.test(u))return;"
+                  + "if(/logo|avatar|banner|icon/i.test(u))return;"
+                  + "m.setAttribute('data-mt',a.length);"
+                  + "a.push(u);"
+                  + "}catch(e){}"
+                  + "});return a;})()";
+
+              static final String DRAW =
+                  "window.mtL=window.mtL||[];"
+                  + "window.mtSetVis=function(v){"
+                  + "window.mtL.forEach(function(p){p.d.style.display=v?'block':'none';});};"
+                  + "window.mtPlace=function(){"
+                  + "window.mtL=window.mtL.filter(function(p){"
+                  + "if(!p.m.isConnected){p.d.remove();return false;}"
+                  + "var r=p.m.getBoundingClientRect();"
+                  + "var s=p.d.style;"
+                  + "s.left=(r.left+scrollX)+'px';s.top=(r.top+scrollY)+'px';"
+                  + "s.width=r.width+'px';s.height=r.height+'px';"
+                  + "return true;});};"
+                  + "if(!window.mtT){window.mtT=setInterval(window.mtPlace,500);}"
+                  + "window.mtDraw=function(i,u,b){"
+                  + "var m=document.querySelector('img[data-mt=\"'+i+'\"]');"
+                  + "if(!m)return;"
+                  + "window.mtL=window.mtL.filter(function(p){"
+                  + "if(p.m===m){p.d.remove();return false;}return true;});"
+                  + "var d=document.createElement('div');"
+                  + "d.style.cssText='position:absolute;pointer-events:none;z-index:999999;';"
+                  + "var imgH=m.getBoundingClientRect().height||1000;"
+                  + "b.forEach(function(x){"
+                  + "var e=document.createElement('div');"
+                  + "e.textContent=x.ar;e.dir='rtl';"
+                  + "var boxPxH=Math.max(14,x.h*imgH);"
+                  + "var lines=Math.max(1,Math.ceil((x.ar||'').length/18));"
+                  + "var fs=Math.max(10,Math.min(20,(boxPxH/lines)*0.72));"
+                  + "e.style.cssText='position:absolute;pointer-events:auto;background:#fff;color:#111;"
+                  + "display:flex;align-items:center;justify-content:center;text-align:center;"
+                  + "font-weight:700;line-height:1.15;padding:1px 2px;border-radius:3px;"
+                  + "overflow:hidden;box-sizing:border-box;cursor:pointer;';"
+                  + "e.style.left=(x.l*100)+'%';e.style.top=(x.t*100)+'%';"
+                  + "e.style.width=(x.w*100)+'%';e.style.height=(x.h*100)+'%';"
+                  + "e.style.fontSize=fs+'px';"
+                  + "e.onclick=function(){if(window.MT&&window.MT.showOrig){window.MT.showOrig(x.en||'',x.ar||'');}};"
+                  + "d.appendChild(e);});"
+                  + "document.documentElement.appendChild(d);"
+                  + "window.mtL.push({m:m,d:d});window.mtPlace();};";
+
+              public class JsBridge {
+                  @JavascriptInterface
+                  public void showOrig(String en, String ar) {
+                      runOnUiThread(() -> {
+                          EditText correction = new EditText(MainActivity.this);
+                          correction.setText(ar);
+                          correction.setHint("اكتب الترجمة الصحيحة");
+                          correction.setPadding(30, 20, 30, 20);
+
+                          new AlertDialog.Builder(MainActivity.this)
+                              .setTitle("تصحيح وحفظ الترجمة")
+                              .setMessage("النص الأصلي:\n" + en + "\n\nاحفظ التصحيح ليُستخدم لاحقاً.")
+                              .setView(correction)
+                              .setPositiveButton("حفظ", (dialog, which) -> {
+                                  String fixed = correction.getText().toString().trim();
+                                  if (!fixed.isEmpty()) {
+                                      characterMemory.save(currentWork, en, fixed);
+                                      Toast.makeText(MainActivity.this, "تم حفظ التصحيح", Toast.LENGTH_SHORT).show();
+                                  }
+                              })
+                              .setNegativeButton("إغلاق", null)
+                              .show();
+                      });
+                  }
+              }
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  loadGlossary();
+                  characterMemory = new CharacterMemory(this);
+                  gemma = new GemmaRuntime(getApplicationContext());
+                  modelPath = getPreferences(MODE_PRIVATE).getString("model_path", null);
+
+                  FrameLayout container = new FrameLayout(this);
+                  container.setFitsSystemWindows(true);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+
+                  topBar = new LinearLayout(this);
+                  topBar.setOrientation(LinearLayout.VERTICAL);
+
+                  EditText url = new EditText(this);
+                  url.setHint("الصق رابط الفصل");
+                  url.setSingleLine(true);
+
+                  workName = new EditText(this);
+                  workName.setHint("اسم المانهوا (ضروري للذاكرة)");
+                  workName.setSingleLine(true);
+
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
+
+                  Button open = new Button(this);
+                  open.setText("افتح");
+
+                  go = new Button(this);
+                  go.setText("ترجم الفصل");
+
+                  modelButton = new Button(this);
+                  modelButton.setText(
+                      modelPath != null && new File(modelPath).exists()
+                          ? "تشغيل Gemma" : "اختيار Gemma"
+                  );
+
+                  toggleLayer = new Button(this);
+                  toggleLayer.setText("إخفاء");
+
+                  row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));
+                  row.addView(go, new LinearLayout.LayoutParams(0, -2, 1.7f));
+                  row.addView(modelButton, new LinearLayout.LayoutParams(0, -2, 1.5f));
+                  row.addView(toggleLayer, new LinearLayout.LayoutParams(0, -2, 1));
+
+                  topBar.addView(url);
+                  topBar.addView(workName);
+                  topBar.addView(row);
+
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.getSettings().setLoadsImagesAutomatically(true);
+                  web.addJavascriptInterface(new JsBridge(), "MT");
+                  web.setWebViewClient(new WebViewClient());
+
+                  root.addView(topBar);
+                  root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  bubble = new TextView(this);
+                  bubble.setText("ترجمة");
+                  bubble.setTextColor(Color.WHITE);
+                  bubble.setTextSize(12);
+                  bubble.setGravity(Gravity.CENTER);
+                  bubble.setVisibility(View.GONE);
+
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setShape(GradientDrawable.OVAL);
+                  bg.setColor(Color.parseColor("#CC1F1F1F"));
+                  bg.setStroke(3, Color.WHITE);
+                  bubble.setBackground(bg);
+
+                  FrameLayout.LayoutParams bParams = new FrameLayout.LayoutParams(132, 132);
+                  bParams.gravity = Gravity.TOP | Gravity.END;
+                  bParams.topMargin = 120;
+                  bParams.rightMargin = 32;
+                  setupDraggableBubble(bubble, bParams);
+
+                  container.addView(root, new FrameLayout.LayoutParams(-1, -1));
+                  container.addView(bubble, bParams);
+
+                  open.setOnClickListener(v -> {
+                      String u = url.getText().toString().trim();
+                      if (u.isEmpty()) return;
+                      if (!u.startsWith("http://") && !u.startsWith("https://")) {
+                          u = "https://" + u;
+                      }
+                      web.loadUrl(u);
+                  });
+
+                  go.setOnClickListener(v -> start());
+
+                  modelButton.setOnClickListener(v -> {
+                      if (gemma.isReady()) {
+                          Toast.makeText(this, "Gemma جاهز للترجمة", Toast.LENGTH_SHORT).show();
+                      } else if (modelPath != null && new File(modelPath).exists()) {
+                          loadGemma(modelPath);
+                      } else {
+                          pickModelFile();
+                      }
+                  });
+
+                  modelButton.setOnLongClickListener(v -> {
+                      pickModelFile();
+                      return true;
+                  });
+
+                  toggleLayer.setOnClickListener(v -> {
+                      layerVisible = !layerVisible;
+                      toggleLayer.setText(layerVisible ? "إخفاء" : "إظهار");
+                      web.evaluateJavascript("window.mtSetVis&&window.mtSetVis(" + layerVisible + ")", null);
+                  });
+
+                  setContentView(container);
+              }
+
+              void pickModelFile() {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("*/*");
+                  startActivityForResult(intent, PICK_MODEL_REQUEST);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+
+                  if (requestCode != PICK_MODEL_REQUEST || resultCode != RESULT_OK
+                      || data == null || data.getData() == null) return;
+
+                  Uri uri = data.getData();
+                  try {
+                      getContentResolver().takePersistableUriPermission(
+                          uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                      );
+                  } catch (Exception ignored) {
+                  }
+
+                  new Thread(() -> copyAndLoadModel(uri)).start();
+              }
+
+              String getDisplayName(Uri uri) {
+                  String name = "model.litertlm";
+                  try (Cursor c = getContentResolver().query(
+                      uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null
+                  )) {
+                      if (c != null && c.moveToFirst()) {
+                          int index = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                          if (index >= 0) name = c.getString(index);
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  return name;
+              }
+
+              long getModelSize(Uri uri) {
+                  try (Cursor c = getContentResolver().query(
+                      uri, new String[]{OpenableColumns.SIZE}, null, null, null
+                  )) {
+                      if (c != null && c.moveToFirst()) {
+                          int index = c.getColumnIndex(OpenableColumns.SIZE);
+                          if (index >= 0 && !c.isNull(index)) return c.getLong(index);
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  return -1;
+              }
+
+              void copyAndLoadModel(Uri uri) {
+                  File target = null;
+                  try {
+                      String displayName = getDisplayName(uri);
+                      if (!displayName.toLowerCase(Locale.ROOT).endsWith(".litertlm")) {
+                          throw new IOException("اختر ملفاً ينتهي بـ .litertlm");
+                      }
+
+                      File dir = getExternalFilesDir("models");
+                      if (dir == null) dir = new File(getFilesDir(), "models");
+                      if (!dir.exists() && !dir.mkdirs()) {
+                          throw new IOException("تعذر إنشاء مجلد النموذج");
+                      }
+
+                      long expectedSize = getModelSize(uri);
+                      StatFs stat = new StatFs(dir.getAbsolutePath());
+                      long available = stat.getAvailableBytes();
+
+                      if (expectedSize > 0 && available < expectedSize + 100L * 1024L * 1024L) {
+                          throw new IOException(
+                              "المساحة غير كافية. يلزم نحو " +
+                              (expectedSize / (1024L * 1024L)) + " MB إضافية لنسخ النموذج."
+                          );
+                      }
+
+                      target = new File(dir, "translategemma-4b-it-int4-generic.litertlm");
+                      runOnUiThread(() -> say("جارٍ نسخ ملف Gemma إلى مساحة التطبيق..."));
+
+                      long copied = 0;
+                      long lastUpdate = 0;
+
+                      try (InputStream in = getContentResolver().openInputStream(uri);
+                           OutputStream out = new BufferedOutputStream(new FileOutputStream(target))) {
+                          if (in == null) throw new IOException("تعذر فتح الملف");
+
+                          byte[] buffer = new byte[1024 * 1024];
+                          int n;
+                          while ((n = in.read(buffer)) != -1) {
+                              out.write(buffer, 0, n);
+                              copied += n;
+
+                              if (expectedSize > 0 && copied - lastUpdate >= 128L * 1024L * 1024L) {
+                                  lastUpdate = copied;
+                                  final int percent = (int) Math.min(100, copied * 100 / expectedSize);
+                                  runOnUiThread(() -> say("نسخ النموذج: " + percent + "%"));
+                              }
+                          }
+                          out.flush();
+                      }
+
+                      if (expectedSize > 0 && target.length() != expectedSize) {
+                          throw new IOException("حجم الملف المنسوخ لا يطابق الملف الأصلي");
+                      }
+
+                      modelPath = target.getAbsolutePath();
+                      getPreferences(MODE_PRIVATE).edit()
+                          .putString("model_path", modelPath)
+                          .apply();
+
+                      final String path = modelPath;
+                      runOnUiThread(() -> {
+                          modelButton.setText("تحميل Gemma");
+                          loadGemma(path);
+                      });
+
                   } catch (Exception e) {
-                      say("ما انتسخ: " + e.getMessage());
+                      if (target != null && target.exists()) target.delete();
+                      runOnUiThread(() -> {
+                          say("فشل تجهيز النموذج");
+                          new AlertDialog.Builder(this)
+                              .setTitle("تعذر تجهيز Gemma")
+                              .setMessage(e.getMessage() == null ? "خطأ غير معروف" : e.getMessage())
+                              .setPositiveButton("حسناً", null)
+                              .show();
+                      });
+                  }
+              }
+
+              void loadGemma(String path) {
+                  say("جارٍ تحميل Gemma إلى الذاكرة... قد يستغرق وقتاً");
+                  modelButton.setEnabled(false);
+
+                  gemma.load(path, (success, message) -> runOnUiThread(() -> {
+                      modelButton.setEnabled(true);
+                      if (success) {
+                          modelButton.setText("Gemma جاهز");
+                          say("Gemma جاهز ✓");
+                          Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+                      } else {
+                          modelButton.setText("إعادة تحميل Gemma");
+                          say("تعذر تحميل Gemma");
+                          new AlertDialog.Builder(this)
+                              .setTitle("فشل تحميل النموذج")
+                              .setMessage(message + "\n\nقد تكون ذاكرة الهاتف غير كافية لهذا النموذج.")
+                              .setPositiveButton("حسناً", null)
+                              .show();
+                      }
+                  }));
+              }
+
+              void setupDraggableBubble(View target, FrameLayout.LayoutParams params) {
+                  target.setOnTouchListener(new View.OnTouchListener() {
+                      float downX, downY;
+                      int startLeft, startTop;
+                      boolean moved;
+
+                      @Override
+                      public boolean onTouch(View v, MotionEvent e) {
+                          switch (e.getActionMasked()) {
+                              case MotionEvent.ACTION_DOWN:
+                                  downX = e.getRawX();
+                                  downY = e.getRawY();
+                                  startLeft = v.getLeft();
+                                  startTop = v.getTop();
+                                  moved = false;
+                                  return true;
+
+                              case MotionEvent.ACTION_MOVE:
+                                  int dx = (int) (e.getRawX() - downX);
+                                  int dy = (int) (e.getRawY() - downY);
+                                  if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true;
+
+                                  View parent = (View) v.getParent();
+                                  int maxX = Math.max(0, parent.getWidth() - v.getWidth());
+                                  int maxY = Math.max(0, parent.getHeight() - v.getHeight());
+
+                                  FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                                  lp.gravity = Gravity.TOP | Gravity.START;
+                                  lp.leftMargin = Math.max(0, Math.min(maxX, startLeft + dx));
+                                  lp.topMargin = Math.max(0, Math.min(maxY, startTop + dy));
+                                  lp.rightMargin = 0;
+                                  v.setLayoutParams(lp);
+                                  return true;
+
+                              case MotionEvent.ACTION_UP:
+                                  if (!moved) {
+                                      topBar.setVisibility(View.VISIBLE);
+                                      bubble.setVisibility(View.GONE);
+                                  }
+                                  return true;
+                          }
+                          return false;
+                      }
+                  });
+              }
+
+              void setBarCollapsed(boolean collapsed) {
+                  runOnUiThread(() -> {
+                      if (isDestroyed()) return;
+                      topBar.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+                      bubble.setVisibility(collapsed ? View.VISIBLE : View.GONE);
+                  });
+              }
+
+              void loadGlossary() {
+                  try (InputStream is = getAssets().open("glossary.json")) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      for (int n; (n = is.read(buf)) > 0;) out.write(buf, 0, n);
+                      JSONObject obj = new JSONObject(out.toString("UTF-8"));
+
+                      JSONObject pre = obj.optJSONObject("pre_en");
+                      if (pre != null) {
+                          Iterator<String> it = pre.keys();
+                          while (it.hasNext()) {
+                              String k = it.next();
+                              preEn.put(k.toLowerCase(Locale.ROOT), pre.optString(k, ""));
+                          }
+                      }
+
+                      JSONObject post = obj.optJSONObject("post_ar");
+                      if (post != null) {
+                          Iterator<String> it = post.keys();
+                          while (it.hasNext()) {
+                              String k = it.next();
+                              postAr.put(k, post.optString(k, ""));
+                          }
+                      }
+                  } catch (Exception e) {
+                      android.util.Log.e("MT", "Glossary error", e);
+                  }
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack();
+                  else super.onBackPressed();
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (gemma != null) gemma.close();
+                  if (web != null) web.destroy();
+                  super.onDestroy();
+              }
+
+              void start() {
+                  if (busy || web.getUrl() == null) return;
+
+                  if (gemma == null || !gemma.isReady()) {
+                      Toast.makeText(
+                          this,
+                          "اختر ملف Gemma وحمّله أولاً",
+                          Toast.LENGTH_LONG
+                      ).show();
+                      return;
+                  }
+
+                  String page = web.getUrl();
+                  String agent = web.getSettings().getUserAgentString();
+                  String work = workName.getText().toString().trim();
+
+                  if (work.isEmpty()) {
+                      Toast.makeText(this, "اكتب اسم المانهوا أولاً", Toast.LENGTH_LONG).show();
+                      return;
+                  }
+
+                  currentWork = work.toLowerCase(Locale.ROOT);
+                  layerVisible = true;
+                  toggleLayer.setText("إخفاء");
+
+                  web.evaluateJavascript(DRAW, null);
+                  web.evaluateJavascript(LIST, json -> {
+                      busy = true;
+                      new Thread(() -> work(json, page, agent, currentWork)).start();
+                  });
+              }
+
+              void say(String s) {
+                  runOnUiThread(() -> {
+                      if (!isDestroyed()) go.setText(s);
+                  });
+              }
+
+              String cleanEn(String s) {
+                  s = s.replace("-\n", " ").replace("\n", " ").toLowerCase(Locale.ROOT).trim();
+                  for (Map.Entry<String, String> e : preEn.entrySet()) {
+                      s = s.replaceAll(
+                          "\\b" + Pattern.quote(e.getKey()) + "\\b",
+                          Matcher.quoteReplacement(e.getValue())
+                      );
+                  }
+                  return s.replaceAll("\\s+", " ").trim();
+              }
+
+              String cleanAr(String s) {
+                  if (s == null) return "";
+                  s = s.replaceAll("\\s+([،.!?؟])", "$1");
+                  for (Map.Entry<String, String> e : postAr.entrySet()) {
+                      s = s.replace(e.getKey(), e.getValue());
+                  }
+                  return s.replaceAll("\\s+", " ").trim();
+              }
+
+              boolean isDuplicateBox(List<Rect> seen, Rect candidate) {
+                  for (Rect r : seen) {
+                      int ix = Math.max(0, Math.min(r.right, candidate.right) - Math.max(r.left, candidate.left));
+                      int iy = Math.max(0, Math.min(r.bottom, candidate.bottom) - Math.max(r.top, candidate.top));
+                      int inter = ix * iy;
+                      int minArea = Math.max(1, Math.min(r.width() * r.height(), candidate.width() * candidate.height()));
+                      if ((inter * 100) / minArea >= 45) return true;
+                  }
+                  return false;
+              }
+
+              List<BoxItem> extractBoxes(List<Text.TextBlock> blocks, int offsetY) {
+                  List<BoxItem> out = new ArrayList<>();
+                  for (Text.TextBlock b : blocks) {
+                      Rect raw = b.getBoundingBox();
+                      if (raw == null) continue;
+                      String t = cleanEn(b.getText());
+                      if (!t.matches(".*[a-z]{2}.*")) continue;
+                      if (t.matches("[a-z]{1,3}") && !t.equals("no") && !t.equals("go")) continue;
+                      Rect r = new Rect(raw);
+                      r.offset(0, offsetY);
+                      out.add(new BoxItem(t, r));
+                  }
+                  return out;
+              }
+
+              void work(String json, String page, String agent, String work) {
+                  TextRecognizer ocr = null;
+                  int failed = 0;
+
+                  try {
+                      ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+
+                      JSONArray urls = new JSONArray(json);
+
+                      for (int i = 0; i < urls.length() && !isDestroyed(); i++) {
+                          say("يترجم " + (i + 1) + "/" + urls.length());
+                          Bitmap bmp = null;
+
+                          try {
+                              String u = urls.getString(i);
+                              byte[] data = fetch(u, page, agent);
+                              bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                              if (bmp == null || bmp.getWidth() < 400 || bmp.getHeight() < 300) continue;
+
+                              float W = bmp.getWidth();
+                              float H = bmp.getHeight();
+                              JSONArray boxes = new JSONArray();
+                              List<Rect> seenRects = new ArrayList<>();
+
+                              int step = 1450;
+                              for (int y = 0; y < bmp.getHeight(); y += step) {
+                                  int h = Math.min(1650, bmp.getHeight() - y);
+                                  Bitmap part = Bitmap.createBitmap(bmp, 0, y, bmp.getWidth(), h);
+
+                                  try {
+                                      Text text = Tasks.await(ocr.process(InputImage.fromBitmap(part, 0)));
+                                      List<BoxItem> items = extractBoxes(text.getTextBlocks(), y);
+
+                                      for (BoxItem item : items) {
+                                          if (isDuplicateBox(seenRects, item.rect)) continue;
+                                          seenRects.add(item.rect);
+
+                                          String orig = item.text;
+                                          String saved = characterMemory.get(work, orig);
+                                          String ar = (saved != null)
+                                              ? saved
+                                              : cleanAr(gemma.translateBlocking(orig));
+
+                                          if (ar.isEmpty()) continue;
+
+                                          Rect r = item.rect;
+                                          boxes.put(
+                                              new JSONObject()
+                                                  .put("ar", ar)
+                                                  .put("en", orig)
+                                                  .put("l", r.left / W)
+                                                  .put("t", r.top / H)
+                                                  .put("w", r.width() / W)
+                                                  .put("h", r.height() / H)
+                                          );
+                                      }
+                                  } finally {
+                                      part.recycle();
+                                  }
+                              }
+
+                              if (boxes.length() == 0) continue;
+
+                              String js = "window.mtDraw&&window.mtDraw(" + i + "," + JSONObject.quote(u) + "," + boxes.toString() + ")";
+                              runOnUiThread(() -> {
+                                  if (!isDestroyed()) web.evaluateJavascript(js, null);
+                              });
+                          } catch (Exception e) {
+                              failed++;
+                              android.util.Log.e("MT", "Image translation failed", e);
+                          } finally {
+                              if (bmp != null && !bmp.isRecycled()) bmp.recycle();
+                          }
+                      }
+
+                      say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");
+                      setBarCollapsed(true);
+                  } catch (Exception e) {
+                      android.util.Log.e("MT", "Translation error", e);
+                      say("خطأ: " + e.getMessage());
                   } finally {
+                      if (ocr != null) ocr.close();
                       busy = false;
                   }
-              }).start();
-          }
+              }
 
-          void refine(List<Object[]> pages, String work) {
-              File model = new File(getFilesDir(), "model.litertlm");
-              if (!model.exists()) return;
-              try {
-                  int done = 0;
-                  for (Object[] p : pages) {
-                      say("يحسّن " + (++done) + "/" + pages.size());
-                      JSONArray b = (JSONArray) p[2];
-                      StringBuilder all = new StringBuilder();
-                      for (int j = 0; j < b.length(); j++) all.append(b.getJSONObject(j).getString("en")).append("\n");
-                      String[] ar = Gemma.translate(model.getPath(), getCacheDir().getPath(), all.toString().trim()).split("\\n+");
-                      for (int j = 0; j < b.length(); j++) {
-                          JSONObject box = b.getJSONObject(j);
-                          String en = box.getString("en");
-                          if (characterMemory.get(work, en) != null) continue;
-                          box.put("ar", ar.length == b.length() ? ar[j]
-                              : Gemma.translate(model.getPath(), getCacheDir().getPath(), en));
+              byte[] fetch(String u, String page, String agent) throws IOException {
+                  HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                  c.setConnectTimeout(20000);
+                  c.setReadTimeout(30000);
+                  c.setInstanceFollowRedirects(true);
+                  c.setRequestProperty("User-Agent", agent);
+                  c.setRequestProperty("Referer", page);
+                  c.setRequestProperty("Accept", "image/*,*/*");
+
+                  String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
+                  if (cookie != null) c.setRequestProperty("Cookie", cookie);
+
+                  try {
+                      int code = c.getResponseCode();
+                      if (code < 200 || code >= 300) throw new IOException("HTTP error: " + code);
+                      try (InputStream in = c.getInputStream();
+                           ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                          byte[] buf = new byte[16384];
+                          for (int n; (n = in.read(buf)) > 0;) out.write(buf, 0, n);
+                          return out.toByteArray();
                       }
-                      String js = "window.mtDraw&&window.mtDraw(" + p[0] + "," + JSONObject.quote((String) p[1]) + "," + b + ")";
-                      runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  } finally {
+                      c.disconnect();
                   }
-              } catch (Throwable e) {
-                  runOnUiThread(() -> Toast.makeText(this, "Gemma: " + e.getMessage(), Toast.LENGTH_LONG).show());
               }
           }
-
-          ''', True)
-          open(p, 'w', encoding='utf-8').write(s)
-
-          open('app/src/main/java/app/manhwa/Gemma.kt', 'w', encoding='utf-8').write(r'''package app.manhwa
-          import com.google.ai.edge.litertlm.*
-
-          object Gemma {
-              private var engine: Engine? = null
-
-              @JvmStatic
-              fun translate(model: String, cache: String, text: String): String {
-                  val e = engine ?: Engine(EngineConfig(modelPath = model, backend = Backend.CPU(), cacheDir = cache))
-                      .also { it.initialize(); engine = it }
-                  val prompt = "You are a professional English (en) to Arabic (ar) translator. Translate the following manhwa dialogue into natural Arabic, one output line per input line. Output only the translation:\n\n\n"
-                  return e.createConversation().use { it.sendMessage(prompt + text).toString().trim() }
-              }
-          }
-          ''')
-
-          p = 'app/build.gradle'
-          s = open(p).read()
-          add("id 'com.android.application' version '8.5.2'", "\nid 'org.jetbrains.kotlin.android' version '2.4.0'")
-          add("dependencies {", "\nimplementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'")
-          s = s.replace("version '8.5.2'", "version '8.13.0'")
-          open(p, 'w').write(s)
           EOF
-          python3 patch.py
-      - run: gradle :app:assembleDebug
-      - uses: actions/upload-artifact@v4
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
         with:
-          name: gemma-apk
+          name: manhwa-translator-gemma-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
