@@ -1,0 +1,208 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: files
+        run: |
+          mkdir -p app/src/main/java/app/manhwa
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          echo "android.useAndroidX=true" > gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'app.manhwa'
+              compileSdk 34
+              defaultConfig { applicationId 'app.manhwa'; minSdk 24; targetSdk 34; versionCode 1; versionName '1.0' }
+              compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          dependencies {
+              implementation 'com.google.mlkit:text-recognition:16.0.1'
+              implementation 'com.google.mlkit:translate:17.0.3'
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="مترجم المانهوا" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/app/manhwa/MainActivity.java <<'EOF'
+          package app.manhwa;
+
+          import android.app.Activity;
+          import android.graphics.*;
+          import android.os.Bundle;
+          import android.webkit.*;
+          import android.widget.*;
+          import com.google.android.gms.tasks.Tasks;
+          import com.google.mlkit.nl.translate.*;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.*;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+          import java.io.*;
+          import java.net.*;
+          import org.json.*;
+
+          public class MainActivity extends Activity {
+              WebView web;
+              Button go;
+              volatile boolean busy;
+
+              static final String LIST = "(function(){var a=[];document.querySelectorAll('img').forEach(function(m){"
+                  + "var u=m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src;if(!u)return;u=new URL(u,location.href).href;"
+                  + "if(u.indexOf('http')!==0||/logo|avatar|banner|icon/i.test(u))return;m.setAttribute('data-mt',a.length);a.push(u);});return a;})()";
+
+              static final String DRAW = "window.mtL=window.mtL||[];window.mtPlace=function(){window.mtL.forEach(function(p){"
+                  + "var r=p.m.getBoundingClientRect(),s=p.d.style;s.left=(r.left+scrollX)+'px';s.top=(r.top+scrollY)+'px';"
+                  + "s.width=r.width+'px';s.height=r.height+'px';s.fontSize=Math.max(10,r.width/30)+'px';});};"
+                  + "window.mtT=window.mtT||setInterval(window.mtPlace,700);"
+                  + "window.mtDraw=function(i,u,b){var m=document.querySelector('img[data-mt=\"'+i+'\"]');if(!m)return;"
+                  + "if(m.src!==u){m.removeAttribute('srcset');m.src=u;}var d=document.createElement('div');"
+                  + "d.style.cssText='position:absolute;pointer-events:none;z-index:999999';b.forEach(function(x){"
+                  + "var e=document.createElement('div');e.textContent=x.ar;e.dir='rtl';"
+                  + "e.style.cssText='position:absolute;background:#fff;color:#000;text-align:center;font-weight:bold;border-radius:8px';"
+                  + "e.style.left=x.l*100+'%';e.style.top=x.t*100+'%';e.style.width=x.w*100+'%';e.style.minHeight=x.h*100+'%';d.appendChild(e);});"
+                  + "document.documentElement.appendChild(d);window.mtL.push({m:m,d:d});window.mtPlace();};";
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setFitsSystemWindows(true);
+                  EditText url = new EditText(this);
+                  url.setHint("الصق رابط الفصل");
+                  url.setSingleLine(true);
+                  Button open = new Button(this);
+                  open.setText("افتح");
+                  go = new Button(this);
+                  go.setText("ترجم الفصل");
+                  web = new WebView(this);
+                  web.getSettings().setJavaScriptEnabled(true);
+                  web.getSettings().setDomStorageEnabled(true);
+                  web.setWebViewClient(new WebViewClient());
+                  open.setOnClickListener(v -> {
+                      String u = url.getText().toString().trim();
+                      if (!u.startsWith("http")) u = "https://" + u;
+                      web.loadUrl(u);
+                  });
+                  go.setOnClickListener(v -> start());
+                  root.addView(url);
+                  root.addView(open);
+                  root.addView(go);
+                  root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+                  setContentView(root);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (web.canGoBack()) web.goBack(); else super.onBackPressed();
+              }
+
+              void start() {
+                  if (busy || web.getUrl() == null) return;
+                  String page = web.getUrl();
+                  String agent = web.getSettings().getUserAgentString();
+                  web.evaluateJavascript(DRAW, null);
+                  web.evaluateJavascript(LIST, json -> {
+                      busy = true;
+                      new Thread(() -> work(json, page, agent)).start();
+                  });
+              }
+
+              void say(String s) {
+                  runOnUiThread(() -> go.setText(s));
+              }
+
+              void work(String json, String page, String agent) {
+                  Translator tr = Translation.getClient(new TranslatorOptions.Builder()
+                      .setSourceLanguage(TranslateLanguage.ENGLISH)
+                      .setTargetLanguage(TranslateLanguage.ARABIC).build());
+                  TextRecognizer ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+                  int failed = 0;
+                  try {
+                      say("ينزل ملف اللغة...");
+                      Tasks.await(tr.downloadModelIfNeeded());
+                      JSONArray urls = new JSONArray(json);
+                      for (int i = 0; i < urls.length() && !isDestroyed(); i++) {
+                          say("يترجم " + (i + 1) + "/" + urls.length());
+                          try {
+                              String u = urls.getString(i);
+                              byte[] data = fetch(u, page, agent);
+                              Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                              if (bmp == null || bmp.getWidth() < 400 || bmp.getHeight() < 300) continue;
+                              float W = bmp.getWidth(), H = bmp.getHeight();
+                              JSONArray boxes = new JSONArray();
+                              for (int y = 0; y < bmp.getHeight(); y += 1600) {
+                                  int h = Math.min(1600, bmp.getHeight() - y);
+                                  Bitmap part = Bitmap.createBitmap(bmp, 0, y, bmp.getWidth(), h);
+                                  Text text = Tasks.await(ocr.process(InputImage.fromBitmap(part, 0)));
+                                  for (Text.TextBlock b : text.getTextBlocks()) {
+                                      String s = b.getText().replace("-\n", "").replace("\n", " ").toLowerCase();
+                                      Rect r = b.getBoundingBox();
+                                      if (r == null || !s.matches(".*[a-z]{2}.*")) continue;
+                                      boxes.put(new JSONObject()
+                                          .put("ar", Tasks.await(tr.translate(s)))
+                                          .put("l", r.left / W).put("t", (y + r.top) / H)
+                                          .put("w", r.width() / W).put("h", r.height() / H));
+                                  }
+                              }
+                              if (boxes.length() == 0) continue;
+                              String js = "window.mtDraw&&window.mtDraw(" + i + "," + JSONObject.quote(u) + "," + boxes + ")";
+                              runOnUiThread(() -> web.evaluateJavascript(js, null));
+                          } catch (Exception e) {
+                              failed++;
+                          }
+                      }
+                      say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");
+                  } catch (Exception e) {
+                      say("خطأ: " + e.getMessage());
+                  } finally {
+                      tr.close();
+                      ocr.close();
+                      busy = false;
+                  }
+              }
+
+              byte[] fetch(String u, String page, String agent) throws IOException {
+                  HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+                  c.setConnectTimeout(20000);
+                  c.setReadTimeout(30000);
+                  c.setRequestProperty("User-Agent", agent);
+                  c.setRequestProperty("Referer", page);
+                  String cookie = CookieManager.getInstance().getCookie(u);
+                  if (cookie != null) c.setRequestProperty("Cookie", cookie);
+                  try (InputStream in = c.getInputStream()) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[16384];
+                      for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                      return out.toByteArray();
+                  }
+              }
+          }
+          EOF
+      - run: gradle :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: manhwa-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
