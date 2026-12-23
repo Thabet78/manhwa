@@ -13,7 +13,7 @@ jobs:
           gradle-version: '8.7'
       - name: files
         run: |
-          mkdir -p app/src/main/java/app/manhwa
+          mkdir -p app/src/main/java/app/manhwa app/src/main/assets
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -46,10 +46,29 @@ jobs:
             </application>
           </manifest>
           EOF
+          cat > app/src/main/assets/glossary.json <<'EOF'
+          {
+            "pre_en": {
+              "chrome yellow": "bright yellow",
+              "he'll": "he will",
+              "she'll": "she will",
+              "i'm": "i am",
+              "don't": "do not",
+              "can't": "cannot",
+              "won't": "will not"
+            },
+            "post_ar": {
+              "جباله الكروم": "عينيه الصفراوين اللامعتين",
+              "هو قال": "قال",
+              "هي قالت": "قالت"
+            }
+          }
+          EOF
           cat > app/src/main/java/app/manhwa/MainActivity.java <<'EOF'
           package app.manhwa;
 
           import android.app.Activity;
+          import android.app.AlertDialog;
           import android.graphics.*;
           import android.os.Bundle;
           import android.webkit.*;
@@ -61,45 +80,83 @@ jobs:
           import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
           import java.io.*;
           import java.net.*;
+          import java.util.*;
           import org.json.*;
 
           public class MainActivity extends Activity {
               WebView web;
-              Button go;
+              Button go, toggleLayer;
               volatile boolean busy;
+              boolean layerVisible = true;
+              final Map<String, String> preEn = new LinkedHashMap<>();
+              final Map<String, String> postAr = new LinkedHashMap<>();
+
+              static class MergedBox {
+                  StringBuilder text = new StringBuilder();
+                  Rect rect;
+                  MergedBox(String t, Rect r) { text.append(t); rect = new Rect(r); }
+              }
 
               static final String LIST = "(function(){var a=[];document.querySelectorAll('img').forEach(function(m){"
                   + "var u=m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src;if(!u)return;u=new URL(u,location.href).href;"
                   + "if(u.indexOf('http')!==0||/logo|avatar|banner|icon/i.test(u))return;m.setAttribute('data-mt',a.length);a.push(u);});return a;})()";
 
-              static final String DRAW = "window.mtL=window.mtL||[];window.mtPlace=function(){window.mtL.forEach(function(p){"
+              static final String DRAW = "window.mtL=window.mtL||[];"
+                  + "window.mtSetVis=function(v){window.mtL.forEach(function(p){p.d.style.display=v?'block':'none';});};"
+                  + "window.mtPlace=function(){window.mtL.forEach(function(p){"
                   + "var r=p.m.getBoundingClientRect(),s=p.d.style;s.left=(r.left+scrollX)+'px';s.top=(r.top+scrollY)+'px';"
-                  + "s.width=r.width+'px';s.height=r.height+'px';s.fontSize=Math.max(10,r.width/30)+'px';});};"
+                  + "s.width=r.width+'px';s.height=r.height+'px';});};"
                   + "window.mtT=window.mtT||setInterval(window.mtPlace,700);"
                   + "window.mtDraw=function(i,u,b){var m=document.querySelector('img[data-mt=\"'+i+'\"]');if(!m)return;"
                   + "if(m.src!==u){m.removeAttribute('srcset');m.src=u;}var d=document.createElement('div');"
                   + "d.style.cssText='position:absolute;pointer-events:none;z-index:999999';b.forEach(function(x){"
                   + "var e=document.createElement('div');e.textContent=x.ar;e.dir='rtl';"
-                  + "e.style.cssText='position:absolute;background:#fff;color:#000;text-align:center;font-weight:bold;border-radius:8px';"
-                  + "e.style.left=x.l*100+'%';e.style.top=x.t*100+'%';e.style.width=x.w*100+'%';e.style.minHeight=x.h*100+'%';d.appendChild(e);});"
+                  + "var area=(x.w*100)*(x.h*100);var fs=Math.max(11,Math.min(18,Math.sqrt(area)*1.35));"
+                  + "e.style.cssText='position:absolute;pointer-events:auto;background:#fff;color:#111;display:flex;align-items:center;justify-content:center;"
+                  + "text-align:center;font-weight:700;line-height:1.25;padding:4px 6px;border-radius:10px;overflow:hidden;"
+                  + "box-sizing:border-box;box-shadow:0 0 0 1px rgba(0,0,0,0.14);cursor:pointer;';"
+                  + "e.style.left=x.l*100+'%';e.style.top=x.t*100+'%';"
+                  + "e.style.width=Math.max(x.w*100,12)+'%;e.style.height=Math.max(x.h*100,7)+'%;e.style.fontSize=fs+'px';"
+                  + "e.onclick=function(){if(window.MT&&window.MT.showOrig){window.MT.showOrig(x.en||'',x.ar||'');}};"
+                  + "d.appendChild(e);});"
                   + "document.documentElement.appendChild(d);window.mtL.push({m:m,d:d});window.mtPlace();};";
+
+              public class JsBridge {
+                  @JavascriptInterface
+                  public void showOrig(final String en, final String ar) {
+                      runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                          .setTitle("النص الأصلي")
+                          .setMessage("EN:\n" + en + "\n\nAR:\n" + ar)
+                          .setPositiveButton("إغلاق", null)
+                          .show());
+                  }
+              }
 
               @Override
               protected void onCreate(Bundle state) {
                   super.onCreate(state);
+                  loadGlossary();
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
                   root.setFitsSystemWindows(true);
                   EditText url = new EditText(this);
                   url.setHint("الصق رابط الفصل");
                   url.setSingleLine(true);
+                  LinearLayout row = new LinearLayout(this);
+                  row.setOrientation(LinearLayout.HORIZONTAL);
                   Button open = new Button(this);
                   open.setText("افتح");
                   go = new Button(this);
                   go.setText("ترجم الفصل");
+                  toggleLayer = new Button(this);
+                  toggleLayer.setText("إخفاء");
+                  row.addView(open, new LinearLayout.LayoutParams(0, -2, 1));
+                  row.addView(go, new LinearLayout.LayoutParams(0, -2, 2));
+                  row.addView(toggleLayer, new LinearLayout.LayoutParams(0, -2, 1));
                   web = new WebView(this);
                   web.getSettings().setJavaScriptEnabled(true);
                   web.getSettings().setDomStorageEnabled(true);
+                  web.addJavascriptInterface(new JsBridge(), "MT");
                   web.setWebViewClient(new WebViewClient());
                   open.setOnClickListener(v -> {
                       String u = url.getText().toString().trim();
@@ -107,11 +164,34 @@ jobs:
                       web.loadUrl(u);
                   });
                   go.setOnClickListener(v -> start());
+                  toggleLayer.setOnClickListener(v -> {
+                      layerVisible = !layerVisible;
+                      toggleLayer.setText(layerVisible ? "إخفاء" : "إظهار");
+                      web.evaluateJavascript("window.mtSetVis&&window.mtSetVis(" + layerVisible + ")", null);
+                  });
                   root.addView(url);
-                  root.addView(open);
-                  root.addView(go);
+                  root.addView(row);
                   root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
                   setContentView(root);
+              }
+
+              void loadGlossary() {
+                  try (InputStream is = getAssets().open("glossary.json")) {
+                      ByteArrayOutputStream out = new ByteArrayOutputStream();
+                      byte[] buf = new byte[4096];
+                      for (int n; (n = is.read(buf)) > 0; ) out.write(buf, 0, n);
+                      JSONObject obj = new JSONObject(out.toString("UTF-8"));
+                      JSONObject pre = obj.optJSONObject("pre_en");
+                      if (pre != null) {
+                          Iterator<String> it = pre.keys();
+                          while (it.hasNext()) { String k = it.next(); preEn.put(k.toLowerCase(Locale.ROOT), pre.optString(k, "")); }
+                      }
+                      JSONObject post = obj.optJSONObject("post_ar");
+                      if (post != null) {
+                          Iterator<String> it = post.keys();
+                          while (it.hasNext()) { String k = it.next(); postAr.put(k, post.optString(k, "")); }
+                      }
+                  } catch (Exception ignored) {}
               }
 
               @Override
@@ -123,6 +203,8 @@ jobs:
                   if (busy || web.getUrl() == null) return;
                   String page = web.getUrl();
                   String agent = web.getSettings().getUserAgentString();
+                  layerVisible = true;
+                  toggleLayer.setText("إخفاء");
                   web.evaluateJavascript(DRAW, null);
                   web.evaluateJavascript(LIST, json -> {
                       busy = true;
@@ -132,6 +214,70 @@ jobs:
 
               void say(String s) {
                   runOnUiThread(() -> go.setText(s));
+              }
+
+              String cleanEn(String s) {
+                  s = s.replace("-\n", "").replace("\n", " ").toLowerCase(Locale.ROOT).trim();
+                  for (Map.Entry<String, String> e : preEn.entrySet()) {
+                      s = s.replaceAll("\\b" + java.util.regex.Pattern.quote(e.getKey()) + "\\b", e.getValue());
+                  }
+                  return s.replaceAll("\\s+", " ").trim();
+              }
+
+              String cleanAr(String s) {
+                  if (s == null) return "";
+                  s = s.replaceAll("\\s+([،.!?؟])", "$1");
+                  for (Map.Entry<String, String> e : postAr.entrySet()) {
+                      s = s.replace(e.getKey(), e.getValue());
+                  }
+                  return s.replaceAll("\\s+", " ").trim();
+              }
+
+              boolean hasOverlapX(Rect a, Rect b) {
+                  int left = Math.max(a.left, b.left);
+                  int right = Math.min(a.right, b.right);
+                  if (right <= left) return false;
+                  int minW = Math.min(a.width(), b.width());
+                  return minW > 0 && (right - left) >= minW * 0.25;
+              }
+
+              List<MergedBox> mergeBlocks(List<Text.TextBlock> blocks, int offsetY) {
+                  List<Text.TextBlock> valid = new ArrayList<>();
+                  for (Text.TextBlock b : blocks) {
+                      Rect r = b.getBoundingBox();
+                      if (r == null) continue;
+                      String t = cleanEn(b.getText());
+                      if (!t.matches(".*[a-z]{2}.*")) continue;
+                      if (t.matches("[a-z]{1,3}") && !t.equals("no") && !t.equals("go")) continue;
+                      valid.add(b);
+                  }
+                  valid.sort((a, b) -> {
+                      Rect ra = a.getBoundingBox(), rb = b.getBoundingBox();
+                      int dy = Integer.compare(ra.top, rb.top);
+                      return dy != 0 ? dy : Integer.compare(ra.left, rb.left);
+                  });
+                  List<MergedBox> out = new ArrayList<>();
+                  for (Text.TextBlock b : valid) {
+                      Rect r = new Rect(b.getBoundingBox());
+                      r.offset(0, offsetY);
+                      String t = cleanEn(b.getText());
+                      MergedBox target = null;
+                      for (MergedBox m : out) {
+                          int gapY = r.top - m.rect.bottom;
+                          int avgH = Math.max(18, (r.height() + m.rect.height()) / 2);
+                          if (gapY >= -avgH && gapY <= avgH * 1.15 && hasOverlapX(m.rect, r)) {
+                              target = m;
+                              break;
+                          }
+                      }
+                      if (target != null) {
+                          target.text.append(" ").append(t);
+                          target.rect.union(r);
+                      } else {
+                          out.add(new MergedBox(t, r));
+                      }
+                  }
+                  return out;
               }
 
               void work(String json, String page, String agent) {
@@ -157,13 +303,15 @@ jobs:
                                   int h = Math.min(1600, bmp.getHeight() - y);
                                   Bitmap part = Bitmap.createBitmap(bmp, 0, y, bmp.getWidth(), h);
                                   Text text = Tasks.await(ocr.process(InputImage.fromBitmap(part, 0)));
-                                  for (Text.TextBlock b : text.getTextBlocks()) {
-                                      String s = b.getText().replace("-\n", "").replace("\n", " ").toLowerCase();
-                                      Rect r = b.getBoundingBox();
-                                      if (r == null || !s.matches(".*[a-z]{2}.*")) continue;
+                                  List<MergedBox> merged = mergeBlocks(text.getTextBlocks(), y);
+                                  for (MergedBox m : merged) {
+                                      String orig = m.text.toString();
+                                      String ar = cleanAr(Tasks.await(tr.translate(orig)));
+                                      Rect r = m.rect;
                                       boxes.put(new JSONObject()
-                                          .put("ar", Tasks.await(tr.translate(s)))
-                                          .put("l", r.left / W).put("t", (y + r.top) / H)
+                                          .put("ar", ar)
+                                          .put("en", orig)
+                                          .put("l", r.left / W).put("t", r.top / H)
                                           .put("w", r.width() / W).put("h", r.height() / H));
                                   }
                               }
@@ -190,7 +338,7 @@ jobs:
                   c.setReadTimeout(30000);
                   c.setRequestProperty("User-Agent", agent);
                   c.setRequestProperty("Referer", page);
-                  String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
+                  String cookie = CookieManager.getInstance().getCookie(u);
                   if (cookie != null) c.setRequestProperty("Cookie", cookie);
                   try (InputStream in = c.getInputStream()) {
                       ByteArrayOutputStream out = new ByteArrayOutputStream();
