@@ -357,7 +357,7 @@ jobs:
 
                       try {
                           val prompt = "<src>en</src><dst>ar</dst><text>$cleanText</text>"
-                          val answer = activeEngine.createConversation(
+                          val conversation = activeEngine.createConversation(
                               ConversationConfig(
                                   systemInstruction = Contents.of(
                                       "You are a professional English-to-Arabic translator for manhwa and comics. " +
@@ -366,8 +366,14 @@ jobs:
                                       "Return only the Arabic translation."
                                   )
                               )
-                          ).use { conversation ->
-                              conversation.sendMessage(prompt).text
+                          )
+
+                          val answer: String
+                          try {
+                              // LiteRT-LM 0.20.0 returns Message; its text is exposed by toString().
+                              answer = conversation.sendMessage(prompt).toString()
+                          } finally {
+                              conversation.close()
                           }
 
                           val result = answer.trim().ifEmpty {
