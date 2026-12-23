@@ -1,4 +1,3 @@
-
 name: Build Local Manhwa Translator
 
 on:
@@ -143,7 +142,7 @@ jobs:
                   raise SystemExit("PATCH ERROR: missing source section:\n" + old[:150])
               s = s.replace(old, new, 1)
 
-          # Replace the old cloud translation import.
+          # Replace cloud translation import.
           replace(
               "import com.google.mlkit.nl.translate.*;\n",
               "import android.content.Intent;\n"
@@ -160,7 +159,7 @@ jobs:
               "File modelFile;\n"
           )
 
-          # Initialize native translator and model file.
+          # Initialize local translator.
           replace(
               "characterMemory = new CharacterMemory(this);\n",
               "characterMemory = new CharacterMemory(this);\n"
@@ -168,23 +167,26 @@ jobs:
               "modelFile = new File(getFilesDir(), \"Hy-MT1.5.gguf\");\n"
           )
 
-          # Add the fourth button INSIDE the existing button row.
+          # Add model button BELOW the three existing buttons, aligned LEFT.
           replace(
               "topBar.addView(row);\n",
+              "topBar.addView(row);\n"
               "chooseModel = new Button(this);\n"
               "chooseModel.setText(\"اختر النموذج\");\n"
-              "row.addView(chooseModel, new LinearLayout.LayoutParams(0, -2, 1));\n"
-              "topBar.addView(row);\n"
+              "LinearLayout.LayoutParams modelButtonParams = "
+              "new LinearLayout.LayoutParams(-2, -2);\n"
+              "modelButtonParams.gravity = Gravity.LEFT;\n"
+              "topBar.addView(chooseModel, modelButtonParams);\n"
           )
 
-          # Connect the model button.
+          # Connect button.
           replace(
               "go.setOnClickListener(v -> start());\n",
               "go.setOnClickListener(v -> start());\n"
               "chooseModel.setOnClickListener(v -> pickModel());\n"
           )
 
-          # Automatically reload a previously selected model.
+          # Reload model if already copied.
           replace(
               "setContentView(container);\n",
               "setContentView(container);\n"
@@ -193,7 +195,7 @@ jobs:
               "}\n"
           )
 
-          # Add model picker and native model loading methods.
+          # Add model picker and loader.
           replace(
               "void setupDraggableBubble(View target, FrameLayout.LayoutParams params) {",
               r'''
@@ -246,6 +248,7 @@ jobs:
 
           void loadNativeModel() {
               modelReady = false;
+
               runOnUiThread(() -> {
                   chooseModel.setVisibility(View.VISIBLE);
                   chooseModel.setText("يحمل النموذج...");
@@ -276,6 +279,7 @@ jobs:
               } catch (Exception e) {
                   android.util.Log.e("MT", "Native load failed", e);
                   modelReady = false;
+
                   runOnUiThread(() -> {
                       chooseModel.setVisibility(View.VISIBLE);
                       chooseModel.setText("فشل التحميل - اختر النموذج");
@@ -288,7 +292,7 @@ jobs:
           '''
           )
 
-          # Require the local model before starting translation.
+          # Require model before translation.
           replace(
               "if (busy || web.getUrl() == null) return;",
               "if (!modelReady) {\n"
@@ -298,14 +302,14 @@ jobs:
               "if (busy || web.getUrl() == null) return;"
           )
 
-          # Remove the old ML Kit translator variable.
+          # Remove old translator variable.
           replace(
               "Translator tr = null;\n"
               "TextRecognizer ocr = null;",
               "TextRecognizer ocr = null;"
           )
 
-          # Initialize OCR only.
+          # Keep OCR, remove cloud translation setup.
           replace(
               "tr = Translation.getClient(\n"
               "    new TranslatorOptions.Builder()\n"
@@ -320,13 +324,15 @@ jobs:
               "say(\"بدأت الترجمة المحلية...\");"
           )
 
-          # Replace cloud translation with native translation.
+          # Use local model instead of ML Kit translation.
           replace(
               "String ar = (saved != null)\n"
               "    ? saved\n"
               "    : cleanAr(Tasks.await(tr.translate(orig)));",
-              "String prompt = \"Translate the following segment into Arabic, without additional explanation.\\\\n\\\\n\" + orig;\n"
-              "String generated = saved != null ? saved : nativeTranslator.nativeTranslate(prompt, 128);\n"
+              "String prompt = \"Translate the following segment into Arabic. "
+              "Return only the translation.\\\\n\\\\n\" + orig;\n"
+              "String generated = saved != null ? saved : "
+              "nativeTranslator.nativeTranslate(prompt, 128);\n"
               "String ar = cleanAr(generated);"
           )
 
@@ -337,11 +343,7 @@ jobs:
               "if (ocr != null) ocr.close();"
           )
 
-          # Do not permanently hide the model button.
-          # The existing setBarCollapsed(true) hides the whole bar after translation.
-          # Reopening the bar makes the fourth button visible again.
-
-          # Close native engine when activity is destroyed.
+          # Close native engine.
           replace(
               "byte[] fetch(String u, String page, String agent) throws IOException {",
               "@Override\n"
@@ -357,6 +359,11 @@ jobs:
           PY
 
           python3 /tmp/patch.py
+
+      - name: Verify model button exists
+        run: |
+          grep -n 'اختر النموذج' app/src/main/java/app/manhwa/MainActivity.java
+          grep -n 'modelButtonParams.gravity = Gravity.LEFT' app/src/main/java/app/manhwa/MainActivity.java
 
       - name: Build APK
         run: gradle :app:assembleDebug --stacktrace
