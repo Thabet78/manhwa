@@ -190,7 +190,7 @@ jobs:
                   c.setReadTimeout(30000);
                   c.setRequestProperty("User-Agent", agent);
                   c.setRequestProperty("Referer", page);
-                  String cookie = CookieManager.getInstance().getCookie(u);
+                  String cookie = android.webkit.CookieManager.getInstance().getCookie(u);
                   if (cookie != null) c.setRequestProperty("Cookie", cookie);
                   try (InputStream in = c.getInputStream()) {
                       ByteArrayOutputStream out = new ByteArrayOutputStream();
