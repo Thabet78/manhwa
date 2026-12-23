@@ -20,13 +20,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Gradle 8.14.4
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.4'
+
       - name: Prepare Android SDK
         run: |
           set -e
           export ANDROID_HOME=/usr/local/lib/android/sdk
-          export ANDROID_SDK_ROOT=$ANDROID_HOME
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
 
           SDKMANAGER=$(find "$ANDROID_HOME" -path "*/cmdline-tools/*/bin/sdkmanager" -type f 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$SDKMANAGER" ]; then
@@ -34,285 +39,575 @@ jobs:
           fi
 
           if [ -n "$SDKMANAGER" ]; then
-            SDK_BIN_DIR=$(dirname "$SDKMANAGER")
-            export PATH="$SDK_BIN_DIR:$PATH"
-            echo "$SDK_BIN_DIR" >> $GITHUB_PATH
             (yes || true) | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "build-tools;34.0.0" || true
+            "$SDKMANAGER" --sdk_root="$ANDROID_HOME" \
+              "platform-tools" \
+              "platforms;android-35" \
+              "build-tools;35.0.0"
           else
-            echo "sdkmanager not found, using preinstalled SDK"
+            echo "sdkmanager not found; checking preinstalled Android SDK"
           fi
 
-      - name: Scaffold Android Project
+      - name: Create Android project
+        shell: bash
         run: |
+          set -euo pipefail
           rm -rf app
-          mkdir -p app/src/main/java/com/example/manhwagemma app/src/main/res/layout app/src/main/res/values
+          mkdir -p app/src/main/java/com/example/manhwagemma \
+                   app/src/main/res/layout \
+                   app/src/main/res/values
 
-          cat << 'EOF' > settings.gradle
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+              // LiteRT-LM 0.20.0 contains Java 25 class files.
+              // Override the older D8 bundled with AGP with a newer R8/D8.
+              buildscript {
+                  repositories {
+                      google()
+                      mavenCentral()
+                      maven { url = uri("https://storage.googleapis.com/r8-releases/raw") }
+                  }
+                  dependencies {
+                      classpath("com.android.tools:r8:9.5.34")
+                  }
+              }
+          }
+
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+
           rootProject.name = "ManhwaGemma"
-          include ':app'
+          include(":app")
           EOF
 
-          cat << 'EOF' > build.gradle
-          buildscript {
-            repositories {
-              google()
-              mavenCentral()
-            }
-            dependencies {
-              classpath 'com.android.tools.build:gradle:8.5.2'
-            }
-          }
-          allprojects {
-            repositories {
-              google()
-              mavenCentral()
-            }
-          }
-          EOF
-
-          cat << 'EOF' > gradle.properties
-          org.gradle.jvmargs=-Xmx2048m
-          android.useAndroidX=true
-          EOF
-
-          cat << 'EOF' > app/build.gradle
+          cat > build.gradle <<'EOF'
           plugins {
-            id 'com.android.application'
-          }
-          android {
-            namespace 'com.example.manhwagemma'
-            compileSdk 34
-            defaultConfig {
-              applicationId "com.example.manhwagemma"
-              minSdk 26
-              targetSdk 34
-              versionCode 2
-              versionName "1.1"
-            }
-            buildTypes {
-              release {
-                minifyEnabled false
-              }
-              debug {
-                minifyEnabled false
-              }
-            }
-            compileOptions {
-              sourceCompatibility JavaVersion.VERSION_17
-              targetCompatibility JavaVersion.VERSION_17
-            }
-          }
-          dependencies {
-            implementation 'androidx.appcompat:appcompat:1.7.0'
+              id 'com.android.application' version '8.13.2' apply false
+              id 'org.jetbrains.kotlin.android' version '2.4.20' apply false
           }
           EOF
 
-          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8
+          org.gradle.parallel=true
+          android.useAndroidX=true
+          kotlin.code.style=official
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+
+          android {
+              namespace 'com.example.manhwagemma'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId "com.example.manhwagemma"
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 3
+                  versionName "1.2"
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+
+              buildTypes {
+                  debug {
+                      minifyEnabled false
+                  }
+                  release {
+                      minifyEnabled false
+                  }
+              }
+          }
+
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.7.0'
+              implementation 'com.google.ai.edge.litertlm:litertlm-android:0.20.0'
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.INTERNET" />
-            <application
-              android:label="Manhwa Gemma"
-              android:theme="@style/Theme.AppCompat.Light.NoActionBar"
-              android:usesCleartextTraffic="true">
-              <activity android:name=".MainActivity" android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN" />
-                  <category android:name="android.intent.category.LAUNCHER" />
-                </intent-filter>
-              </activity>
-            </application>
+              <application
+                  android:allowBackup="false"
+                  android:label="Manhwa Gemma"
+                  android:supportsRtl="true"
+                  android:theme="@style/Theme.AppCompat.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
           </manifest>
           EOF
 
-          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          cat > app/src/main/res/values/styles.xml <<'EOF'
+          <resources>
+              <style name="AppTheme" parent="Theme.AppCompat.Light.NoActionBar">
+                  <item name="android:fontFamily">sans</item>
+                  <item name="android:colorAccent">#455A64</item>
+                  <item name="android:windowLightStatusBar">true</item>
+              </style>
+          </resources>
+          EOF
+
+          cat > app/src/main/res/layout/activity_main.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-            android:orientation="vertical"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent">
-
-            <LinearLayout
-              android:orientation="horizontal"
-              android:padding="8dp"
               android:layout_width="match_parent"
-              android:layout_height="wrap_content">
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:padding="16dp"
+              android:background="#FAFAFA">
 
               <TextView
-                android:id="@+id/statusText"
-                android:layout_weight="1"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:text="جاهز"
-                android:textSize="14sp" />
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="مترجم المانهوا — TranslateGemma"
+                  android:textColor="#172027"
+                  android:textStyle="bold"
+                  android:textSize="20sp"
+                  android:paddingBottom="8dp" />
+
+              <TextView
+                  android:id="@+id/statusText"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="اختر ملف النموذج للبدء"
+                  android:textColor="#455A64"
+                  android:textSize="14sp"
+                  android:paddingBottom="12dp" />
 
               <Button
-                android:id="@+id/btnTranslate"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="ترجمة / موديل" />
-            </LinearLayout>
+                  android:id="@+id/btnChooseModel"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="اختيار ملف TranslateGemma" />
 
-            <WebView
-              android:id="@+id/webView"
-              android:layout_width="match_parent"
-              android:layout_height="match_parent" />
+              <TextView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="النص الإنجليزي"
+                  android:textStyle="bold"
+                  android:textColor="#172027"
+                  android:paddingTop="16dp"
+                  android:paddingBottom="6dp" />
+
+              <EditText
+                  android:id="@+id/inputText"
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"
+                  android:gravity="top|start"
+                  android:inputType="textMultiLine|textCapSentences"
+                  android:minLines="5"
+                  android:hint="اكتب النص المراد ترجمته..."
+                  android:padding="12dp"
+                  android:background="#FFFFFF" />
+
+              <Button
+                  android:id="@+id/btnTranslate"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="ترجم محلياً"
+                  android:layout_marginTop="10dp" />
+
+              <TextView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="الترجمة العربية"
+                  android:textStyle="bold"
+                  android:textColor="#172027"
+                  android:paddingTop="14dp"
+                  android:paddingBottom="6dp" />
+
+              <ScrollView
+                  android:layout_width="match_parent"
+                  android:layout_height="0dp"
+                  android:layout_weight="1"
+                  android:background="#FFFFFF"
+                  android:padding="12dp">
+
+                  <TextView
+                      android:id="@+id/outputText"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="ستظهر الترجمة هنا"
+                      android:textColor="#172027"
+                      android:textSize="17sp"
+                      android:textIsSelectable="true"
+                      android:lineSpacingExtra="4dp" />
+              </ScrollView>
           </LinearLayout>
           EOF
 
-          cat << 'EOF' > app/src/main/java/com/example/manhwagemma/MainActivity.java
-          package com.example.manhwagemma;
+          cat > app/src/main/java/com/example/manhwagemma/GemmaRuntime.kt <<'EOF'
+          package com.example.manhwagemma
 
-          import android.app.Activity;
-          import android.content.Intent;
-          import android.net.Uri;
-          import android.os.Bundle;
-          import android.webkit.JavascriptInterface;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.widget.Button;
-          import android.widget.TextView;
-          import android.widget.Toast;
-          import androidx.appcompat.app.AppCompatActivity;
-          import java.io.BufferedReader;
-          import java.io.File;
-          import java.io.FileOutputStream;
-          import java.io.InputStream;
-          import java.io.InputStreamReader;
-          import java.net.HttpURLConnection;
-          import java.net.URL;
-          import java.net.URLEncoder;
-          import java.util.concurrent.Executors;
-          import org.json.JSONObject;
+          import android.content.Context
+          import android.os.Handler
+          import android.os.Looper
+          import com.google.ai.edge.litertlm.Backend
+          import com.google.ai.edge.litertlm.Contents
+          import com.google.ai.edge.litertlm.ConversationConfig
+          import com.google.ai.edge.litertlm.Engine
+          import com.google.ai.edge.litertlm.EngineConfig
+          import java.util.concurrent.Executors
 
-          public class MainActivity extends AppCompatActivity {
-            private static final int PICK_MODEL = 101;
-            private TextView statusText;
-            private WebView webView;
-            private File modelFile;
-
-            @Override
-            protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              setContentView(R.layout.activity_main);
-
-              statusText = findViewById(R.id.statusText);
-              Button btnTranslate = findViewById(R.id.btnTranslate);
-              webView = findViewById(R.id.webView);
-
-              modelFile = new File(getFilesDir(), "model.litertlm");
-              updateStatus();
-
-              WebSettings ws = webView.getSettings();
-              ws.setJavaScriptEnabled(true);
-              ws.setDomStorageEnabled(true);
-              webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
-
-              webView.loadDataWithBaseURL(null,
-                "<html><body style='font-family:sans-serif;padding:16px;'>"
-                + "<h3>Manhwa Reader Ready</h3>"
-                + "<textarea id='src' rows='4' style='width:100%'>Hello, let us fight together!</textarea>"
-                + "<button onclick='sendText()' style='margin-top:8px;padding:10px;'>ترجم النص</button>"
-                + "<pre id='out' style='background:#f3f3f3;padding:12px;margin-top:12px;white-space:pre-wrap;'></pre>"
-                + "<script>"
-                + "function sendText(){ var t=document.getElementById('src').value; AndroidBridge.translateText(t); }"
-                + "window.mtDraw=function(txt){ document.getElementById('out').innerText=txt; };"
-                + "</script></body></html>",
-                "text/html", "UTF-8", null);
-
-              btnTranslate.setOnClickListener(v ->
-                webView.evaluateJavascript("sendText();", null));
-
-              btnTranslate.setOnLongClickListener(v -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("*/*");
-                startActivityForResult(i, PICK_MODEL);
-                return true;
-              });
-            }
-
-            private void updateStatus() {
-              statusText.setText(modelFile.exists()
-                ? "الموديل محفوظ"
-                : "اضغط مطولاً لاختيار الموديل");
-            }
-
-            @Override
-            protected void onActivityResult(int req, int res, Intent data) {
-              super.onActivityResult(req, res, data);
-              if (req == PICK_MODEL && res == Activity.RESULT_OK && data != null && data.getData() != null) {
-                Uri uri = data.getData();
-                statusText.setText("ينسخ الموديل...");
-                Executors.newSingleThreadExecutor().execute(() -> {
-                  try (InputStream in = getContentResolver().openInputStream(uri);
-                       FileOutputStream out = new FileOutputStream(modelFile)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    runOnUiThread(() -> {
-                      updateStatus();
-                      Toast.makeText(this, "تم حفظ الموديل", Toast.LENGTH_SHORT).show();
-                    });
-                  } catch (Exception e) {
-                    runOnUiThread(() -> statusText.setText("فشل النسخ"));
-                  }
-                });
+          class GemmaRuntime(context: Context) {
+              fun interface LoadCallback {
+                  fun onResult(success: Boolean, message: String)
               }
-            }
 
-            public class Bridge {
-              @JavascriptInterface
-              public void translateText(String text) {
-                if (text == null || text.trim().isEmpty()) return;
-                runOnUiThread(() -> statusText.setText("جاري الترجمة..."));
-                Executors.newSingleThreadExecutor().execute(() -> {
-                  String result;
+              fun interface TranslateCallback {
+                  fun onResult(result: String)
+              }
+
+              private val appContext = context.applicationContext
+              private val mainHandler = Handler(Looper.getMainLooper())
+              private val executor = Executors.newSingleThreadExecutor()
+              @Volatile private var engine: Engine? = null
+              @Volatile private var loading = false
+              @Volatile private var closed = false
+
+              fun isReady(): Boolean = engine != null
+
+              fun load(modelPath: String, callback: LoadCallback) {
+                  if (closed) {
+                      mainHandler.post { callback.onResult(false, "أُغلق محرك الترجمة. أعد فتح التطبيق.") }
+                      return
+                  }
+
+                  executor.execute {
+                      loading = true
+                      try {
+                          releaseEngine()
+                          val file = java.io.File(modelPath)
+                          require(file.exists() && file.isFile) {
+                              "لم يتم العثور على ملف النموذج: $modelPath"
+                          }
+                          require(file.length() > 100L * 1024L * 1024L) {
+                              "الملف أصغر من المتوقع. اختر ملف .litertlm الصحيح."
+                          }
+
+                          val newEngine = Engine(
+                              EngineConfig(
+                                  modelPath = file.absolutePath,
+                                  backend = Backend.CPU(),
+                                  cacheDir = appContext.cacheDir.absolutePath
+                              )
+                          )
+                          newEngine.initialize()
+                          engine = newEngine
+                          mainHandler.post {
+                              callback.onResult(true, "تم تحميل TranslateGemma بنجاح. الترجمة محلية.")
+                          }
+                      } catch (e: Exception) {
+                          releaseEngine()
+                          val message = e.message ?: e.javaClass.simpleName
+                          mainHandler.post {
+                              callback.onResult(false, "تعذر تحميل النموذج: $message")
+                          }
+                      } finally {
+                          loading = false
+                      }
+                  }
+              }
+
+              fun translate(text: String, callback: TranslateCallback) {
+                  val cleanText = text.trim()
+                  if (cleanText.isEmpty()) {
+                      mainHandler.post { callback.onResult("اكتب نصاً أولاً.") }
+                      return
+                  }
+
+                  executor.execute {
+                      val activeEngine = engine
+                      if (activeEngine == null || loading) {
+                          mainHandler.post {
+                              callback.onResult("حمّل النموذج أولاً وانتظر حتى تظهر رسالة نجاح التحميل.")
+                          }
+                          return@execute
+                      }
+
+                      try {
+                          val prompt = "<src>en</src><dst>ar</dst><text>$cleanText</text>"
+                          val answer = activeEngine.createConversation(
+                              ConversationConfig(
+                                  systemInstruction = Contents.of(
+                                      "You are a professional English-to-Arabic translator for manhwa and comics. " +
+                                      "Translate the user's text into natural, fluent Arabic. Preserve the meaning, " +
+                                      "tone, names, emotion, and dialogue style. Do not explain, summarize, or add notes. " +
+                                      "Return only the Arabic translation."
+                                  )
+                              )
+                          ).use { conversation ->
+                              conversation.sendMessage(prompt).text
+                          }
+
+                          val result = answer.trim().ifEmpty {
+                              "لم يُرجع النموذج ترجمة. جرّب نصاً أقصر."
+                          }
+                          mainHandler.post { callback.onResult(result) }
+                      } catch (e: Exception) {
+                          val message = e.message ?: e.javaClass.simpleName
+                          mainHandler.post {
+                              callback.onResult("حدث خطأ أثناء الترجمة: $message")
+                          }
+                      }
+                  }
+              }
+
+              private fun releaseEngine() {
+                  val old = engine
+                  engine = null
                   try {
-                    String q = URLEncoder.encode(text.trim(), "UTF-8");
-                    URL url = new URL("https://api.mymemory.translated.net/get?q=" + q + "&langpair=en|ar");
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(10000);
-                    conn.setReadTimeout(10000);
-                    BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                    StringBuilder sb = new StringBuilder();
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
-                    JSONObject json = new JSONObject(sb.toString());
-                    result = json.getJSONObject("responseData").getString("translatedText");
-                  } catch (Exception e) {
-                    result = "خطأ في الترجمة: " + e.getMessage();
+                      old?.close()
+                  } catch (_: Exception) {
                   }
-                  final String finalResult = result;
-                  runOnUiThread(() -> {
-                    statusText.setText(modelFile.exists() ? "الموديل محفوظ" : "جاهز");
-                    String safe = JSONObject.quote(finalResult);
-                    webView.evaluateJavascript("window.mtDraw(" + safe + ");", null);
-                  });
-                });
               }
-            }
+
+              fun close() {
+                  if (closed) return
+                  closed = true
+                  executor.execute {
+                      releaseEngine()
+                      executor.shutdown()
+                  }
+              }
           }
           EOF
 
-          if [ -x ./gradlew ]; then
-            chmod +x gradlew
-          elif command -v gradle >/dev/null 2>&1; then
-            cat << 'EOF' > gradlew
-          #!/usr/bin/env sh
-          exec gradle "$@"
+          cat > app/src/main/java/com/example/manhwagemma/MainActivity.java <<'EOF'
+          package com.example.manhwagemma;
+
+          import android.content.Intent;
+          import android.database.Cursor;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.widget.Button;
+          import android.widget.EditText;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import androidx.activity.result.ActivityResultLauncher;
+          import androidx.activity.result.contract.ActivityResultContracts;
+          import androidx.appcompat.app.AppCompatActivity;
+
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+
+          public class MainActivity extends AppCompatActivity {
+              private static final String PREFS = "gemma_settings";
+              private static final String MODEL_PATH_KEY = "model_path";
+
+              private TextView statusText;
+              private EditText inputText;
+              private TextView outputText;
+              private Button chooseButton;
+              private Button translateButton;
+              private GemmaRuntime gemmaRuntime;
+              private File modelFile;
+              private ActivityResultLauncher<Intent> modelPicker;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  setContentView(R.layout.activity_main);
+
+                  statusText = findViewById(R.id.statusText);
+                  inputText = findViewById(R.id.inputText);
+                  outputText = findViewById(R.id.outputText);
+                  chooseButton = findViewById(R.id.btnChooseModel);
+                  translateButton = findViewById(R.id.btnTranslate);
+
+                  File modelDir = new File(getFilesDir(), "models");
+                  if (!modelDir.exists()) modelDir.mkdirs();
+                  modelFile = new File(modelDir, "translategemma-4b-it-int4-generic.litertlm");
+
+                  gemmaRuntime = new GemmaRuntime(getApplicationContext());
+
+                  modelPicker = registerForActivityResult(
+                      new ActivityResultContracts.StartActivityForResult(),
+                      result -> {
+                          if (result.getResultCode() == RESULT_OK &&
+                              result.getData() != null &&
+                              result.getData().getData() != null) {
+                              copyAndLoadModel(result.getData().getData());
+                          }
+                      }
+                  );
+
+                  chooseButton.setOnClickListener(v -> chooseModel());
+                  translateButton.setOnClickListener(v -> translate());
+
+                  String savedPath = getSharedPreferences(PREFS, MODE_PRIVATE)
+                      .getString(MODEL_PATH_KEY, modelFile.getAbsolutePath());
+
+                  File savedModel = new File(savedPath);
+                  if (savedModel.exists()) {
+                      modelFile = savedModel;
+                      loadModel();
+                  } else {
+                      statusText.setText("اختر ملف .litertlm الذي حملته على الهاتف.");
+                  }
+              }
+
+              private void chooseModel() {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("*/*");
+                  modelPicker.launch(intent);
+              }
+
+              private String getDisplayName(Uri uri) {
+                  String name = null;
+                  try (Cursor cursor = getContentResolver().query(
+                      uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                      if (cursor != null && cursor.moveToFirst()) {
+                          int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                          if (index >= 0) name = cursor.getString(index);
+                      }
+                  } catch (Exception ignored) {
+                  }
+                  return name == null ? "" : name;
+              }
+
+              private void copyAndLoadModel(Uri uri) {
+                  String displayName = getDisplayName(uri);
+                  if (!displayName.toLowerCase().endsWith(".litertlm")) {
+                      statusText.setText("الملف المختار ليس ملف .litertlm.");
+                      return;
+                  }
+
+                  chooseButton.setEnabled(false);
+                  translateButton.setEnabled(false);
+                  statusText.setText("جارٍ نسخ ملف النموذج إلى مساحة التطبيق. قد يستغرق ذلك عدة دقائق...");
+
+                  new Thread(() -> {
+                      File tempFile = new File(modelFile.getParentFile(), "model-copy.tmp");
+                      try {
+                          try (InputStream input = getContentResolver().openInputStream(uri);
+                               OutputStream output = new FileOutputStream(tempFile)) {
+                              if (input == null) throw new Exception("تعذر فتح الملف المختار.");
+                              byte[] buffer = new byte[1024 * 1024];
+                              int count;
+                              while ((count = input.read(buffer)) != -1) {
+                                  output.write(buffer, 0, count);
+                              }
+                              output.flush();
+                          }
+
+                          if (tempFile.length() < 100L * 1024L * 1024L) {
+                              throw new Exception("حجم الملف صغير جداً؛ تأكد أنك اخترت نموذج TranslateGemma الكامل.");
+                          }
+
+                          if (modelFile.exists() && !modelFile.delete()) {
+                              throw new Exception("تعذر استبدال ملف النموذج القديم.");
+                          }
+                          if (!tempFile.renameTo(modelFile)) {
+                              throw new Exception("اكتمل النسخ لكن تعذر تثبيت الملف في مجلد التطبيق.");
+                          }
+
+                          getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                              .putString(MODEL_PATH_KEY, modelFile.getAbsolutePath())
+                              .apply();
+
+                          runOnUiThread(() -> {
+                              chooseButton.setEnabled(true);
+                              loadModel();
+                          });
+                      } catch (Exception e) {
+                          tempFile.delete();
+                          runOnUiThread(() -> {
+                              chooseButton.setEnabled(true);
+                              translateButton.setEnabled(true);
+                              statusText.setText("فشل نسخ النموذج: " +
+                                  (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+                          });
+                      }
+                  }, "model-copy-thread").start();
+              }
+
+              private void loadModel() {
+                  chooseButton.setEnabled(false);
+                  translateButton.setEnabled(false);
+                  statusText.setText("جارٍ تحميل TranslateGemma على المعالج. لا تغلق التطبيق...");
+                  gemmaRuntime.load(modelFile.getAbsolutePath(), (success, message) -> {
+                      statusText.setText(message);
+                      chooseButton.setEnabled(true);
+                      translateButton.setEnabled(success);
+                      if (success) {
+                          Toast.makeText(this, "النموذج جاهز للترجمة دون API", Toast.LENGTH_LONG).show();
+                      }
+                  });
+              }
+
+              private void translate() {
+                  String text = inputText.getText().toString();
+                  if (text.trim().isEmpty()) {
+                      inputText.setError("اكتب النص الإنجليزي أولاً");
+                      return;
+                  }
+
+                  if (!gemmaRuntime.isReady()) {
+                      statusText.setText("حمّل النموذج أولاً.");
+                      return;
+                  }
+
+                  translateButton.setEnabled(false);
+                  statusText.setText("Gemma يترجم محلياً...");
+                  outputText.setText("جارٍ الترجمة...");
+
+                  gemmaRuntime.translate(text, result -> {
+                      outputText.setText(result);
+                      statusText.setText("انتهت الترجمة. لا يتم إرسال النص إلى الإنترنت.");
+                      translateButton.setEnabled(true);
+                  });
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (gemmaRuntime != null) gemmaRuntime.close();
+                  super.onDestroy();
+              }
+          }
           EOF
-            chmod +x gradlew
-          else
-            echo "gradle not found"
-            exit 1
-          fi
 
       - name: Build Debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: gradle :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: gemma-apk
+          name: manhwa-gemma-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
