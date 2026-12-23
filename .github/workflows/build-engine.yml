@@ -20,7 +20,9 @@ jobs:
           git checkout stq1-pr
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: ''
 
       - name: Install Android NDK and CMake
         run: |
