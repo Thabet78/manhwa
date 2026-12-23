@@ -160,7 +160,7 @@ jobs:
               "File modelFile;\n"
           )
 
-          # Initialize the native translator and model file.
+          # Initialize native translator and model file.
           replace(
               "characterMemory = new CharacterMemory(this);\n",
               "characterMemory = new CharacterMemory(this);\n"
@@ -168,13 +168,13 @@ jobs:
               "modelFile = new File(getFilesDir(), \"Hy-MT1.5.gguf\");\n"
           )
 
-          # Create a separate model button below the existing three buttons.
+          # Add the fourth button INSIDE the existing button row.
           replace(
               "topBar.addView(row);\n",
-              "topBar.addView(row);\n"
               "chooseModel = new Button(this);\n"
               "chooseModel.setText(\"اختر النموذج\");\n"
-              "topBar.addView(chooseModel, new LinearLayout.LayoutParams(-1, -2));\n"
+              "row.addView(chooseModel, new LinearLayout.LayoutParams(0, -2, 1));\n"
+              "topBar.addView(row);\n"
           )
 
           # Connect the model button.
@@ -305,7 +305,7 @@ jobs:
               "TextRecognizer ocr = null;"
           )
 
-          # Initialize OCR only; translation is now local.
+          # Initialize OCR only.
           replace(
               "tr = Translation.getClient(\n"
               "    new TranslatorOptions.Builder()\n"
@@ -320,7 +320,7 @@ jobs:
               "say(\"بدأت الترجمة المحلية...\");"
           )
 
-          # Replace cloud translation with llama.cpp native translation.
+          # Replace cloud translation with native translation.
           replace(
               "String ar = (saved != null)\n"
               "    ? saved\n"
@@ -330,23 +330,18 @@ jobs:
               "String ar = cleanAr(generated);"
           )
 
-          # Remove the old translator close call.
+          # Remove old translator close call.
           replace(
               "if (tr != null) tr.close();\n"
               "if (ocr != null) ocr.close();",
               "if (ocr != null) ocr.close();"
           )
 
-          # Hide the model button permanently after successful chapter translation.
-          replace(
-              'say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");\n'
-              "setBarCollapsed(true);",
-              'say(failed == 0 ? "خلص ✓" : "خلص، وتعذرت " + failed + " صور");\n'
-              "runOnUiThread(() -> chooseModel.setVisibility(View.GONE));\n"
-              "setBarCollapsed(true);"
-          )
+          # Do not permanently hide the model button.
+          # The existing setBarCollapsed(true) hides the whole bar after translation.
+          # Reopening the bar makes the fourth button visible again.
 
-          # Close the native engine when the activity is destroyed.
+          # Close native engine when activity is destroyed.
           replace(
               "byte[] fetch(String u, String page, String agent) throws IOException {",
               "@Override\n"
