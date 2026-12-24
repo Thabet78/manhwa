@@ -3,7 +3,7 @@
     <application android:label="مترجم المانهوا" android:largeHeap="true"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true"
+        <activity android:name=".Bubble" android:exported="true"
             android:configChanges="orientation|screenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
