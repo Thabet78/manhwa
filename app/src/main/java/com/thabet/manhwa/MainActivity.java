@@ -8,6 +8,7 @@ import android.text.*;
 import android.util.Base64;
 import android.view.WindowManager;
 import android.webkit.*;
+import android.webkit.CookieManager;
 import android.widget.*;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
