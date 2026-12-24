@@ -172,13 +172,16 @@ public class MainActivity extends Activity {
                 "-m", model().getPath(), "--jinja", "-c", "1024", "-np", "1",
                 "-t", "4", "--host", "127.0.0.1", "--port", "8089")
                 .redirectErrorStream(true).redirectOutput(log).start();
-        for (int i = 0; i < 120 && server.isAlive(); i++) {
+        String last = "";
+        for (int i = 0; i < 300 && server.isAlive(); i++) {
             try { get(API + "/health"); return; }
-            catch (IOException e) { Thread.sleep(1000); }
+            catch (IOException e) { last = e.toString(); Thread.sleep(1000); }
         }
+        String why = server.isAlive() ? "طول بالتحميل"
+                : "طفى، رمز الخروج " + server.exitValue();
         String text = new String(java.nio.file.Files.readAllBytes(log.toPath()));
-        throw new IOException("الموديل ما اشتغل:\n"
-                + text.substring(Math.max(0, text.length() - 700)));
+        throw new IOException("الموديل ما اشتغل (" + why + ")\n" + last + "\n"
+                + text.substring(Math.max(0, text.length() - 300)));
     }
 
     String translate(String english) throws Exception {
