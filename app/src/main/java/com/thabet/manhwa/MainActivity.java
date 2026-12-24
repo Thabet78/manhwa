@@ -5,27 +5,31 @@ import android.content.Intent;
 import android.graphics.*;
 import android.os.Bundle;
 import android.text.*;
+import android.util.Base64;
 import android.view.WindowManager;
+import android.webkit.*;
 import android.widget.*;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.*;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import org.json.*;
 import java.io.*;
 import java.net.*;
-import java.util.*;
-import java.util.regex.*;
+import java.nio.*;
+import java.nio.channels.FileChannel;
+import java.util.concurrent.CompletableFuture;
 
 public class MainActivity extends Activity {
     static final String API = "http://127.0.0.1:8089";
     EditText url;
     TextView status;
-    LinearLayout pages;
+    WebView web;
     Button go;
     Process server;
+    volatile boolean running;
+    int counter;
+    String agent, pageUrl;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -34,28 +38,54 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        Button pick = new Button(this);
-        pick.setText("اختر ملف الموديل (مرة وحدة)");
-        pick.setOnClickListener(v -> startActivityForResult(
-                new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1));
         url = new EditText(this);
         url.setHint("رابط الفصل");
         url.setSingleLine();
-        go = new Button(this);
-        go.setText("ترجمة");
-        go.setOnClickListener(v -> start());
+        LinearLayout bar = new LinearLayout(this);
+        Button open = button(bar, "فتح");
+        go = button(bar, "ترجمة");
+        Button pick = button(bar, "الموديل");
         status = new TextView(this);
-        pages = new LinearLayout(this);
-        pages.setOrientation(LinearLayout.VERTICAL);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(pages);
-        root.addView(pick);
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageStarted(WebView v, String u, Bitmap icon) {
+                running = false;
+                url.setText(u);
+            }
+        });
+        agent = web.getSettings().getUserAgentString();
+        open.setOnClickListener(v -> {
+            String u = url.getText().toString().trim();
+            web.loadUrl(u.startsWith("http") ? u : "https://" + u);
+        });
+        go.setOnClickListener(v -> {
+            if (running) { running = false; say("جاري الإيقاف..."); }
+            else start();
+        });
+        pick.setOnClickListener(v -> startActivityForResult(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1));
         root.addView(url);
-        root.addView(go);
+        root.addView(bar);
         root.addView(status);
-        root.addView(scroll);
+        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+    }
+
+    Button button(LinearLayout bar, String text) {
+        Button x = new Button(this);
+        x.setText(text);
+        bar.addView(x, new LinearLayout.LayoutParams(0, -2, 1));
+        return x;
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
     }
 
     void say(String s) { runOnUiThread(() -> status.setText(s)); }
@@ -79,15 +109,49 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    static void skip(ByteBuffer b, long n) { b.position((int) (b.position() + n)); }
+
+    static void skipValue(ByteBuffer b, int type) {
+        if (type == 8) skip(b, b.getLong());
+        else if (type == 9) {
+            int inner = b.getInt();
+            for (long n = b.getLong(); n > 0; n--) skipValue(b, inner);
+        } else skip(b, type >= 10 ? 8 : type >= 4 && type <= 6 ? 4
+                : type == 2 || type == 3 ? 2 : 1);
+    }
+
+    // old model files store the STQ1_0 type as 42, the library expects 43
+    static void fixModel(File file) throws IOException {
+        try (RandomAccessFile f = new RandomAccessFile(file, "rw")) {
+            ByteBuffer b = f.getChannel().map(FileChannel.MapMode.READ_WRITE, 0,
+                    Math.min(f.length(), 64 << 20)).order(ByteOrder.LITTLE_ENDIAN);
+            if (b.getInt() != 0x46554747) throw new IOException("الملف مو GGUF");
+            b.getInt();
+            long tensors = b.getLong(), keys = b.getLong();
+            for (long i = 0; i < keys; i++) {
+                skip(b, b.getLong());
+                skipValue(b, b.getInt());
+            }
+            for (long i = 0; i < tensors; i++) {
+                skip(b, b.getLong());
+                skip(b, 8L * b.getInt());
+                if (b.getInt(b.position()) == 42) b.putInt(b.position(), 43);
+                skip(b, 12);
+            }
+        }
+    }
+
     static void copy(InputStream in, OutputStream out) throws IOException {
         byte[] buf = new byte[65536];
         for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
     }
 
-    static byte[] get(String link, String referer) throws IOException {
+    byte[] get(String link) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(link).openConnection();
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) Chrome/130 Mobile");
-        c.setRequestProperty("Referer", referer);
+        c.setRequestProperty("User-Agent", agent);
+        c.setRequestProperty("Referer", pageUrl);
+        String cookie = CookieManager.getInstance().getCookie(link);
+        if (cookie != null) c.setRequestProperty("Cookie", cookie);
         c.setConnectTimeout(20000);
         c.setReadTimeout(30000);
         try (InputStream in = c.getInputStream()) {
@@ -100,6 +164,7 @@ public class MainActivity extends Activity {
     void startServer() throws Exception {
         if (server != null && server.isAlive()) return;
         say("جاري تشغيل الموديل...");
+        fixModel(model());
         File log = new File(getFilesDir(), "server.log");
         server = new ProcessBuilder(
                 getApplicationInfo().nativeLibraryDir + "/libllama-server.so",
@@ -107,7 +172,7 @@ public class MainActivity extends Activity {
                 "-t", "4", "--host", "127.0.0.1", "--port", "8089")
                 .redirectErrorStream(true).redirectOutput(log).start();
         for (int i = 0; i < 120 && server.isAlive(); i++) {
-            try { get(API + "/health", API); return; }
+            try { get(API + "/health"); return; }
             catch (IOException e) { Thread.sleep(1000); }
         }
         String text = new String(java.nio.file.Files.readAllBytes(log.toPath()));
@@ -130,75 +195,78 @@ public class MainActivity extends Activity {
                 .getJSONObject(0).getJSONObject("message").getString("content").trim();
     }
 
-    List<String> findImages(String page) throws Exception {
-        String html = new String(get(page, page), "UTF-8");
-        LinkedHashSet<String> links = new LinkedHashSet<>();
-        Matcher tag = Pattern.compile("<img[^>]+>", Pattern.CASE_INSENSITIVE).matcher(html);
-        while (tag.find()) {
-            for (String attr : new String[]{"data-src", "data-lazy-src", "src"}) {
-                Matcher m = Pattern.compile("\\s" + attr + "\\s*=\\s*[\"']\\s*([^\"']+?)\\s*[\"']")
-                        .matcher(tag.group());
-                if (m.find() && !m.group(1).startsWith("data:")) {
-                    links.add(new URL(new URL(page), m.group(1).replace("&amp;", "&")).toString());
-                    break;
-                }
-            }
-        }
-        return new ArrayList<>(links);
+    String js(String code) throws Exception {
+        CompletableFuture<String> result = new CompletableFuture<>();
+        runOnUiThread(() -> web.evaluateJavascript(code, result::complete));
+        return result.get();
     }
 
     void start() {
         if (!model().exists()) { say("اختر ملف الموديل أول"); return; }
-        String link = url.getText().toString().trim();
-        pages.removeAllViews();
-        go.setEnabled(false);
+        pageUrl = web.getUrl();
+        if (pageUrl == null) { say("افتح صفحة الفصل أول"); return; }
+        running = true;
+        go.setText("إيقاف");
         new Thread(() -> {
             try {
                 startServer();
-                say("جاري سحب الصور...");
-                List<String> images = findImages(link);
                 TextRecognizer ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-                int shown = 0;
-                for (int i = 0; i < images.size(); i++) {
-                    say("صورة " + (i + 1) + " من " + images.size());
-                    try { shown += page(get(images.get(i), link), ocr); }
-                    catch (IOException e) { /* skip a broken image */ }
+                int done = 0;
+                while (running) {
+                    int id = ++counter;
+                    // next untranslated image, starting from where the reader is
+                    Object next = new JSONTokener(js("(function(){for(const m of document.images){"
+                            + "if(m.dataset.tr)continue;"
+                            + "const u=(m.dataset.src||m.dataset.lazySrc||m.currentSrc||m.src||'').trim();"
+                            + "if(!u||u.startsWith('data:')||m.offsetWidth<200"
+                            + "||m.getBoundingClientRect().bottom<0)continue;"
+                            + "m.dataset.tr=" + id + ";return new URL(u,location.href).href}"
+                            + "return null})()")).nextValue();
+                    if (!(next instanceof String)) break;
+                    say("أترجم صورة " + (++done));
+                    try { image(id, get((String) next), ocr); }
+                    catch (IOException e) { say("تخطيت صورة: " + e.getMessage()); }
                 }
-                say(shown > 0 ? "خلصت" : "ما لقيت صور فصل في الرابط");
+                say(done > 0 ? "خلصت" : "ما لقيت صور في الصفحة");
             } catch (Throwable e) { say("خطأ: " + e.getMessage()); }
-            runOnUiThread(() -> go.setEnabled(true));
+            running = false;
+            runOnUiThread(() -> go.setText("ترجمة"));
         }).start();
     }
 
-    // long strips are cut into slices so the text stays readable for OCR
-    int page(byte[] data, TextRecognizer ocr) throws Exception {
-        BitmapFactory.Options size = new BitmapFactory.Options();
-        size.inJustDecodeBounds = true;
-        BitmapFactory.decodeByteArray(data, 0, data.length, size);
-        if (size.outWidth < 300 || size.outHeight < 200) return 0;
-        BitmapRegionDecoder dec = BitmapRegionDecoder.newInstance(data, 0, data.length, false);
+    void image(int id, byte[] data, TextRecognizer ocr) throws Exception {
         BitmapFactory.Options opt = new BitmapFactory.Options();
         opt.inMutable = true;
         opt.inPreferredConfig = Bitmap.Config.RGB_565;
-        for (int y = 0; y < size.outHeight; y += 1600) {
-            Bitmap bmp = dec.decodeRegion(
-                    new Rect(0, y, size.outWidth, Math.min(y + 1600, size.outHeight)), opt);
-            Text found = Tasks.await(ocr.process(InputImage.fromBitmap(bmp, 0)));
-            Canvas canvas = new Canvas(bmp);
+        Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, opt);
+        if (bmp == null || bmp.getWidth() < 300 || bmp.getHeight() < 200) return;
+        Canvas canvas = new Canvas(bmp);
+        for (int y = 0; y < bmp.getHeight() && running; y += 1600) {
+            Bitmap slice = Bitmap.createBitmap(bmp, 0, y, bmp.getWidth(),
+                    Math.min(1600, bmp.getHeight() - y));
+            Text found = Tasks.await(ocr.process(InputImage.fromBitmap(slice, 0)));
+            boolean changed = false;
             for (Text.TextBlock block : found.getTextBlocks()) {
                 Rect box = block.getBoundingBox();
                 String en = block.getText().replace('\n', ' ');
-                if (box == null || !en.matches(".*[A-Za-z]{2,}.*")) continue;
+                if (!running || box == null || !en.matches(".*[A-Za-z]{2,}.*")) continue;
+                box.offset(0, y);
                 draw(canvas, box, translate(en));
+                changed = true;
             }
-            runOnUiThread(() -> {
-                ImageView v = new ImageView(this);
-                v.setAdjustViewBounds(true);
-                v.setImageBitmap(bmp);
-                pages.addView(v, new LinearLayout.LayoutParams(-1, -2));
-            });
+            if (changed) show(id, bmp);
         }
-        return 1;
+    }
+
+    void show(int id, Bitmap bmp) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bmp.compress(Bitmap.CompressFormat.JPEG, 85, out);
+        String pic = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        js("(function(){const m=document.querySelector('img[data-tr=\"" + id + "\"]');if(!m)return;"
+                + "const d='data:image/jpeg;base64," + pic + "';"
+                + "if(m.parentElement.tagName=='PICTURE')"
+                + "m.parentElement.querySelectorAll('source').forEach(s=>s.remove());"
+                + "m.removeAttribute('srcset');m.dataset.src=d;m.dataset.lazySrc=d;m.src=d})()");
     }
 
     void draw(Canvas canvas, Rect box, String arabic) {
@@ -226,6 +294,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        running = false;
         if (server != null) server.destroy();
         super.onDestroy();
     }
