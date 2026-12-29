@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'com.gt.app'
             compileSdk 34
-            defaultConfig { applicationId 'com.gt.app'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1' }
+            defaultConfig { applicationId 'com.gt.app'; minSdk 26; targetSdk 34; versionCode 2; versionName '0.2' }
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
             kotlinOptions { jvmTarget = '17' }
           }
@@ -59,13 +59,24 @@ jobs:
           import android.media.projection.MediaProjectionConfig
           import android.media.projection.MediaProjectionManager
           import android.net.Uri
-          import android.os.Build
-          import android.os.Bundle
+          import android.os.*
           import android.provider.Settings
+          import android.view.View
           import android.widget.*
           import com.google.mlkit.nl.translate.*
 
           class MainActivity : Activity() {
+              private val status by lazy { TextView(this) }
+              private val spinner by lazy { ProgressBar(this).apply { visibility = View.GONE } }
+              private val timer = Handler(Looper.getMainLooper())
+              private var seconds = 0
+              private val counter: Runnable = object : Runnable {
+                  override fun run() {
+                      status.text = "جاري تجهيز حزمة اللغة... ${seconds++} ثانية"
+                      timer.postDelayed(this, 1000)
+                  }
+              }
+
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   val prefs = getSharedPreferences("roi", MODE_PRIVATE)
@@ -100,19 +111,22 @@ jobs:
                       text = "إيقاف"
                       setOnClickListener { stopService(Intent(context, OverlayService::class.java)) }
                   })
+                  box.addView(spinner)
+                  box.addView(status)
                   setContentView(box)
                   if (Build.VERSION.SDK_INT >= 33)
                       requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
               }
-
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
               private fun start() {
                   if (!Settings.canDrawOverlays(this)) {
                       startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                       return
                   }
-                  toast("جاري تجهيز حزمة اللغة...")
+                  seconds = 0
+                  spinner.visibility = View.VISIBLE
+                  timer.removeCallbacks(counter)
+                  timer.post(counter)
                   val translator = Translation.getClient(
                       TranslatorOptions.Builder()
                           .setSourceLanguage(TranslateLanguage.ENGLISH)
@@ -120,14 +134,19 @@ jobs:
                   )
                   translator.downloadModelIfNeeded()
                       .addOnSuccessListener {
+                          status.text = "✅ تم تجهيز اللغة"
                           val m = getSystemService(MediaProjectionManager::class.java)
                           val intent = if (Build.VERSION.SDK_INT >= 34)
                               m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
                           else m.createScreenCaptureIntent()
                           startActivityForResult(intent, 1)
                       }
-                      .addOnFailureListener { toast("فشل التنزيل: ${it.message}") }
-                      .addOnCompleteListener { translator.close() }
+                      .addOnFailureListener { status.text = "❌ فشل التنزيل: ${it.message}" }
+                      .addOnCompleteListener {
+                          timer.removeCallbacks(counter)
+                          spinner.visibility = View.GONE
+                          translator.close()
+                      }
               }
 
               override fun onActivityResult(req: Int, res: Int, data: Intent?) {
@@ -146,6 +165,7 @@ jobs:
           import android.content.Intent
           import android.content.res.Configuration
           import android.graphics.*
+          import android.graphics.drawable.GradientDrawable
           import android.hardware.display.DisplayManager
           import android.hardware.display.VirtualDisplay
           import android.media.ImageReader
@@ -176,6 +196,7 @@ jobs:
               private var reader: ImageReader? = null
               private var panel: TextView? = null
               private var handle: TextView? = null
+              private var dot: View? = null
               private var frame: Bitmap? = null
               private var candidate = ""
               private var shown = ""
@@ -270,7 +291,6 @@ jobs:
                   gravity = android.view.Gravity.CENTER
               }
 
-              // The panel sits outside the ROI so OCR never reads our own translation.
               private fun showViews() {
                   val m = screen()
                   val prefs = getSharedPreferences("roi", MODE_PRIVATE)
@@ -295,10 +315,24 @@ jobs:
                       doubleTap(it) { setShown(true) }
                       wm.addView(it, hp)
                   }
+                  val dp = params(28)
+                  dp.height = 28
+                  dp.flags = dp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  dp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+                  dp.x = 40
+                  dp.y = 40
+                  dp.alpha = 0.5f
+                  dot = View(this).also {
+                      it.background = GradientDrawable().apply {
+                          shape = GradientDrawable.OVAL
+                          setColor(Color.GREEN)
+                      }
+                      wm.addView(it, dp)
+                  }
               }
 
               private fun removeViews() {
-                  listOfNotNull(panel, handle).forEach { if (it.isAttachedToWindow) wm.removeView(it) }
+                  listOfNotNull(panel, handle, dot).forEach { if (it.isAttachedToWindow) wm.removeView(it) }
               }
 
               private fun setShown(on: Boolean) {
@@ -333,7 +367,6 @@ jobs:
                       ocr.process(InputImage.fromBitmap(bmp, 0))
                           .addOnSuccessListener { result ->
                               val text = result.text.replace('\n', ' ').trim()
-                              // Wait for two equal reads (typewriter effect).
                               if (text.length > 1 && text == candidate && text != shown) translate(text)
                               else { candidate = text; busy = false }
                           }
