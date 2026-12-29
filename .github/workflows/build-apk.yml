@@ -24,7 +24,7 @@ jobs:
           android {
             namespace 'com.gt.app'
             compileSdk 34
-            defaultConfig { applicationId 'com.gt.app'; minSdk 26; targetSdk 34; versionCode 2; versionName '0.2' }
+            defaultConfig { applicationId 'com.gt.app'; minSdk 26; targetSdk 34; versionCode 3; versionName '0.3' }
             compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
             kotlinOptions { jvmTarget = '17' }
           }
@@ -180,6 +180,7 @@ jobs:
           import com.google.mlkit.vision.common.InputImage
           import com.google.mlkit.vision.text.TextRecognition
           import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+          import kotlin.math.abs
 
           class OverlayService : Service() {
               private val main = Handler(Looper.getMainLooper())
@@ -195,13 +196,12 @@ jobs:
               private var display: VirtualDisplay? = null
               private var reader: ImageReader? = null
               private var panel: TextView? = null
-              private var handle: TextView? = null
-              private var dot: View? = null
+              private var ball: TextView? = null
               private var frame: Bitmap? = null
               private var candidate = ""
               private var shown = ""
               private var busy = false
-              private var visible = true
+              private var active = false
 
               override fun onBind(i: Intent?): IBinder? = null
 
@@ -265,30 +265,16 @@ jobs:
                   old?.close()
               }
 
-              private fun params(w: Int) = WindowManager.LayoutParams(
-                  w, WindowManager.LayoutParams.WRAP_CONTENT,
-                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+              private fun params(w: Int, h: Int, extra: Int) = WindowManager.LayoutParams(
+                  w, h, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                   WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or extra,
                   PixelFormat.TRANSLUCENT
               ).also { if (Build.VERSION.SDK_INT >= 30) it.fitInsetsTypes = 0 }
 
-              private fun doubleTap(v: View, action: () -> Unit) {
-                  val g = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-                      override fun onDown(e: MotionEvent) = true
-                      override fun onDoubleTap(e: MotionEvent): Boolean { main.post(action); return true }
-                  })
-                  v.setOnTouchListener { _, e -> g.onTouchEvent(e) }
-              }
-
-              private fun label(s: String) = TextView(this).apply {
-                  text = s
-                  textSize = 16f
-                  setTextColor(Color.WHITE)
-                  setBackgroundColor(0xDD000000.toInt())
-                  setPadding(24, 12, 24, 12)
-                  gravity = android.view.Gravity.CENTER
+              private fun circle(color: Int) = GradientDrawable().apply {
+                  shape = GradientDrawable.OVAL
+                  setColor(color)
               }
 
               private fun showViews() {
@@ -296,50 +282,101 @@ jobs:
                   val prefs = getSharedPreferences("roi", MODE_PRIVATE)
                   val top = prefs.getInt("top", 68)
                   val bottom = top + prefs.getInt("height", 25)
-                  val pp = params((m.widthPixels * 0.9).toInt())
+                  val pp = params(
+                      (m.widthPixels * 0.9).toInt(), WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                  )
+                  pp.alpha = 0.8f
                   if (top >= 25) {
-                      pp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                      pp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
                       pp.y = m.heightPixels * (100 - top) / 100
                   } else {
-                      pp.gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                      pp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                       pp.y = m.heightPixels * bottom / 100
                   }
-                  panel = label(cache.get(shown) ?: "بانتظار النص...").also {
-                      doubleTap(it) { setShown(false) }
-                      if (visible) wm.addView(it, pp)
+                  panel = TextView(this).apply {
+                      textSize = 17f
+                      setTextColor(Color.WHITE)
+                      setBackgroundColor(Color.BLACK)
+                      setPadding(24, 12, 24, 12)
+                      gravity = Gravity.CENTER
+                      visibility = if (active) View.VISIBLE else View.GONE
+                      text = cache.get(shown) ?: "جاري الترجمة..."
+                  }.also { wm.addView(it, pp) }
+                  addBall()
+              }
+
+              private fun addBall() {
+                  val size = (56 * resources.displayMetrics.density).toInt()
+                  val bp = params(size, size, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                  bp.gravity = Gravity.TOP or Gravity.LEFT
+                  bp.x = 0
+                  bp.y = screen().heightPixels / 5
+                  val view = TextView(this).apply {
+                      text = "ت"
+                      textSize = 22f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      background = circle(if (active) 0xFF2E9D4E.toInt() else 0xFFF29A1F.toInt())
                   }
-                  val hp = params(WindowManager.LayoutParams.WRAP_CONTENT)
-                  hp.gravity = android.view.Gravity.TOP or android.view.Gravity.END
-                  hp.y = m.heightPixels / 10
-                  handle = label("ت").also {
-                      doubleTap(it) { setShown(true) }
-                      wm.addView(it, hp)
+                  val idle = Runnable {
+                      val w = screen().widthPixels
+                      bp.x = if (bp.x + size / 2 < w / 2) -size / 2 else w - size / 2
+                      view.alpha = 0.4f
+                      if (view.isAttachedToWindow) wm.updateViewLayout(view, bp)
                   }
-                  val dp = params(28)
-                  dp.height = 28
-                  dp.flags = dp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-                  dp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
-                  dp.x = 40
-                  dp.y = 40
-                  dp.alpha = 0.5f
-                  dot = View(this).also {
-                      it.background = GradientDrawable().apply {
-                          shape = GradientDrawable.OVAL
-                          setColor(Color.GREEN)
+                  val slop = ViewConfiguration.get(this).scaledTouchSlop
+                  var downX = 0f
+                  var downY = 0f
+                  var startX = 0
+                  var startY = 0
+                  var dragging = false
+                  view.setOnTouchListener { _, e ->
+                      when (e.actionMasked) {
+                          MotionEvent.ACTION_DOWN -> {
+                              main.removeCallbacks(idle)
+                              view.alpha = 1f
+                              bp.x = bp.x.coerceIn(0, screen().widthPixels - size)
+                              wm.updateViewLayout(view, bp)
+                              downX = e.rawX
+                              downY = e.rawY
+                              startX = bp.x
+                              startY = bp.y
+                              dragging = false
+                          }
+                          MotionEvent.ACTION_MOVE -> {
+                              val dx = e.rawX - downX
+                              val dy = e.rawY - downY
+                              if (abs(dx) > slop || abs(dy) > slop) dragging = true
+                              if (dragging) {
+                                  bp.x = startX + dx.toInt()
+                                  bp.y = startY + dy.toInt()
+                                  wm.updateViewLayout(view, bp)
+                              }
+                          }
+                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                              if (!dragging && e.actionMasked == MotionEvent.ACTION_UP) toggle()
+                              main.postDelayed(idle, 6000)
+                          }
                       }
-                      wm.addView(it, dp)
+                      true
                   }
+                  ball = view
+                  wm.addView(view, bp)
+                  main.postDelayed(idle, 6000)
+              }
+
+              private fun toggle() {
+                  active = !active
+                  candidate = ""
+                  shown = ""
+                  panel?.text = "جاري الترجمة..."
+                  panel?.visibility = if (active) View.VISIBLE else View.GONE
+                  ball?.background = circle(if (active) 0xFF2E9D4E.toInt() else 0xFFF29A1F.toInt())
               }
 
               private fun removeViews() {
-                  listOfNotNull(panel, handle, dot).forEach { if (it.isAttachedToWindow) wm.removeView(it) }
-              }
-
-              private fun setShown(on: Boolean) {
-                  if (on == visible) return
-                  visible = on
-                  removeViews()
-                  showViews()
+                  listOfNotNull(panel, ball).forEach { if (it.isAttachedToWindow) wm.removeView(it) }
               }
 
               private fun grab(): Boolean {
@@ -359,16 +396,20 @@ jobs:
               private val tick = object : Runnable {
                   override fun run() {
                       main.postDelayed(this, 500)
-                      if (!visible || busy) return
                       val fresh = grab()
+                      if (!active || busy) return
                       val bmp = frame ?: return
-                      if (!fresh && candidate == shown) return
+                      if (!fresh && shown.isNotEmpty() && candidate == shown) return
                       busy = true
                       ocr.process(InputImage.fromBitmap(bmp, 0))
                           .addOnSuccessListener { result ->
                               val text = result.text.replace('\n', ' ').trim()
                               if (text.length > 1 && text == candidate && text != shown) translate(text)
-                              else { candidate = text; busy = false }
+                              else {
+                                  if (text.isEmpty() && shown.isEmpty()) panel?.text = "ما في نص إنجليزي بالمنطقة"
+                                  candidate = text
+                                  busy = false
+                              }
                           }
                           .addOnFailureListener { busy = false }
                   }
@@ -390,8 +431,11 @@ jobs:
                   super.onConfigurationChanged(c)
                   if (projection == null) return
                   setupCapture()
+                  main.removeCallbacksAndMessages(null)
+                  busy = false
                   removeViews()
                   showViews()
+                  main.post(tick)
               }
 
               override fun onDestroy() {
