@@ -1,0 +1,384 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create project
+        run: |
+          mkdir -p app/src/main/java/com/gt/app
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+            id 'com.android.application' version '8.5.2' apply false
+            id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          EOF
+          printf 'android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2g\n' > gradle.properties
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+          android {
+            namespace 'com.gt.app'
+            compileSdk 34
+            defaultConfig { applicationId 'com.gt.app'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1' }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+            kotlinOptions { jvmTarget = '17' }
+          }
+          dependencies {
+            implementation 'com.google.mlkit:text-recognition:16.0.1'
+            implementation 'com.google.mlkit:translate:17.0.3'
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <application android:label="مترجم الألعاب" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="mediaProjection"/>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/gt/app/MainActivity.kt <<'EOF'
+          package com.gt.app
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.media.projection.MediaProjectionConfig
+          import android.media.projection.MediaProjectionManager
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.widget.*
+          import com.google.mlkit.nl.translate.*
+
+          class MainActivity : Activity() {
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val prefs = getSharedPreferences("roi", MODE_PRIVATE)
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(48, 96, 48, 48)
+                  }
+                  fun slider(key: String, title: String, def: Int, min: Int, max: Int) {
+                      val label = TextView(this)
+                      val bar = SeekBar(this)
+                      bar.max = max - min
+                      bar.progress = prefs.getInt(key, def) - min
+                      label.text = "$title: ${bar.progress + min}%"
+                      bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(s: SeekBar, p: Int, u: Boolean) {
+                              label.text = "$title: ${p + min}%"
+                              prefs.edit().putInt(key, p + min).apply()
+                          }
+                          override fun onStartTrackingTouch(s: SeekBar) {}
+                          override fun onStopTrackingTouch(s: SeekBar) {}
+                      })
+                      box.addView(label)
+                      box.addView(bar)
+                  }
+                  slider("top", "بداية منطقة الحوار من أعلى الشاشة", 68, 0, 90)
+                  slider("height", "ارتفاع المنطقة", 25, 5, 50)
+                  box.addView(Button(this).apply {
+                      text = "تشغيل"
+                      setOnClickListener { start() }
+                  })
+                  box.addView(Button(this).apply {
+                      text = "إيقاف"
+                      setOnClickListener { stopService(Intent(context, OverlayService::class.java)) }
+                  })
+                  setContentView(box)
+                  if (Build.VERSION.SDK_INT >= 33)
+                      requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+              private fun start() {
+                  if (!Settings.canDrawOverlays(this)) {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      return
+                  }
+                  toast("جاري تجهيز حزمة اللغة...")
+                  val translator = Translation.getClient(
+                      TranslatorOptions.Builder()
+                          .setSourceLanguage(TranslateLanguage.ENGLISH)
+                          .setTargetLanguage(TranslateLanguage.ARABIC).build()
+                  )
+                  translator.downloadModelIfNeeded()
+                      .addOnSuccessListener {
+                          val m = getSystemService(MediaProjectionManager::class.java)
+                          val intent = if (Build.VERSION.SDK_INT >= 34)
+                              m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                          else m.createScreenCaptureIntent()
+                          startActivityForResult(intent, 1)
+                      }
+                      .addOnFailureListener { toast("فشل التنزيل: ${it.message}") }
+                      .addOnCompleteListener { translator.close() }
+              }
+
+              override fun onActivityResult(req: Int, res: Int, data: Intent?) {
+                  if (req != 1 || res != RESULT_OK || data == null) return
+                  startForegroundService(
+                      Intent(this, OverlayService::class.java).putExtra("code", res).putExtra("data", data)
+                  )
+                  moveTaskToBack(true)
+              }
+          }
+          EOF
+          cat > app/src/main/java/com/gt/app/OverlayService.kt <<'EOF'
+          package com.gt.app
+
+          import android.app.*
+          import android.content.Intent
+          import android.content.res.Configuration
+          import android.graphics.*
+          import android.hardware.display.DisplayManager
+          import android.hardware.display.VirtualDisplay
+          import android.media.ImageReader
+          import android.media.projection.MediaProjection
+          import android.media.projection.MediaProjectionManager
+          import android.os.*
+          import android.util.DisplayMetrics
+          import android.util.LruCache
+          import android.view.*
+          import android.widget.TextView
+          import com.google.mlkit.nl.translate.*
+          import com.google.mlkit.vision.common.InputImage
+          import com.google.mlkit.vision.text.TextRecognition
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+
+          class OverlayService : Service() {
+              private val main = Handler(Looper.getMainLooper())
+              private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+              private val translator = Translation.getClient(
+                  TranslatorOptions.Builder()
+                      .setSourceLanguage(TranslateLanguage.ENGLISH)
+                      .setTargetLanguage(TranslateLanguage.ARABIC).build()
+              )
+              private val cache = LruCache<String, String>(20)
+              private lateinit var wm: WindowManager
+              private var projection: MediaProjection? = null
+              private var display: VirtualDisplay? = null
+              private var reader: ImageReader? = null
+              private var panel: TextView? = null
+              private var handle: TextView? = null
+              private var frame: Bitmap? = null
+              private var candidate = ""
+              private var shown = ""
+              private var busy = false
+              private var visible = true
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+                  if (i == null || i.action == "stop") { stopSelf(); return START_NOT_STICKY }
+                  if (projection != null) return START_NOT_STICKY
+                  notifyForeground()
+                  wm = getSystemService(WindowManager::class.java)
+                  @Suppress("DEPRECATION")
+                  val data = i.getParcelableExtra<Intent>("data")!!
+                  val p = getSystemService(MediaProjectionManager::class.java)
+                      .getMediaProjection(i.getIntExtra("code", 0), data)!!
+                  p.registerCallback(object : MediaProjection.Callback() {
+                      override fun onStop() = stopSelf()
+                  }, main)
+                  projection = p
+                  setupCapture()
+                  showViews()
+                  main.post(tick)
+                  return START_NOT_STICKY
+              }
+
+              private fun notifyForeground() {
+                  getSystemService(NotificationManager::class.java).createNotificationChannel(
+                      NotificationChannel("run", "الترجمة", NotificationManager.IMPORTANCE_LOW)
+                  )
+                  val stop = PendingIntent.getService(
+                      this, 0, Intent(this, javaClass).setAction("stop"), PendingIntent.FLAG_IMMUTABLE
+                  )
+                  val n = Notification.Builder(this, "run")
+                      .setSmallIcon(android.R.drawable.ic_menu_view)
+                      .setContentTitle("مترجم الألعاب يعمل")
+                      .addAction(Notification.Action.Builder(null, "إيقاف", stop).build())
+                      .build()
+                  if (Build.VERSION.SDK_INT >= 29)
+                      startForeground(1, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                  else startForeground(1, n)
+              }
+
+              @Suppress("DEPRECATION")
+              private fun screen() = DisplayMetrics().also {
+                  getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
+              }
+
+              private fun setupCapture() {
+                  val m = screen()
+                  val old = reader
+                  val r = ImageReader.newInstance(m.widthPixels, m.heightPixels, PixelFormat.RGBA_8888, 2)
+                  reader = r
+                  frame = null
+                  val d = display
+                  if (d == null) {
+                      display = projection!!.createVirtualDisplay(
+                          "gt", m.widthPixels, m.heightPixels, m.densityDpi,
+                          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, null
+                      )
+                  } else {
+                      d.resize(m.widthPixels, m.heightPixels, m.densityDpi)
+                      d.surface = r.surface
+                  }
+                  old?.close()
+              }
+
+              private fun params(w: Int) = WindowManager.LayoutParams(
+                  w, WindowManager.LayoutParams.WRAP_CONTENT,
+                  WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                  WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                      WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                  PixelFormat.TRANSLUCENT
+              ).also { if (Build.VERSION.SDK_INT >= 30) it.fitInsetsTypes = 0 }
+
+              private fun doubleTap(v: View, action: () -> Unit) {
+                  val g = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+                      override fun onDown(e: MotionEvent) = true
+                      override fun onDoubleTap(e: MotionEvent): Boolean { main.post(action); return true }
+                  })
+                  v.setOnTouchListener { _, e -> g.onTouchEvent(e) }
+              }
+
+              private fun label(s: String) = TextView(this).apply {
+                  text = s
+                  textSize = 16f
+                  setTextColor(Color.WHITE)
+                  setBackgroundColor(0xDD000000.toInt())
+                  setPadding(24, 12, 24, 12)
+                  gravity = android.view.Gravity.CENTER
+              }
+
+              // The panel sits outside the ROI so OCR never reads our own translation.
+              private fun showViews() {
+                  val m = screen()
+                  val prefs = getSharedPreferences("roi", MODE_PRIVATE)
+                  val top = prefs.getInt("top", 68)
+                  val bottom = top + prefs.getInt("height", 25)
+                  val pp = params((m.widthPixels * 0.9).toInt())
+                  if (top >= 25) {
+                      pp.gravity = android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL
+                      pp.y = m.heightPixels * (100 - top) / 100
+                  } else {
+                      pp.gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                      pp.y = m.heightPixels * bottom / 100
+                  }
+                  panel = label(cache.get(shown) ?: "بانتظار النص...").also {
+                      doubleTap(it) { setShown(false) }
+                      if (visible) wm.addView(it, pp)
+                  }
+                  val hp = params(WindowManager.LayoutParams.WRAP_CONTENT)
+                  hp.gravity = android.view.Gravity.TOP or android.view.Gravity.END
+                  hp.y = m.heightPixels / 10
+                  handle = label("ت").also {
+                      doubleTap(it) { setShown(true) }
+                      wm.addView(it, hp)
+                  }
+              }
+
+              private fun removeViews() {
+                  listOfNotNull(panel, handle).forEach { if (it.isAttachedToWindow) wm.removeView(it) }
+              }
+
+              private fun setShown(on: Boolean) {
+                  if (on == visible) return
+                  visible = on
+                  removeViews()
+                  showViews()
+              }
+
+              private fun grab(): Boolean {
+                  val image = reader?.acquireLatestImage() ?: return false
+                  image.use {
+                      val plane = it.planes[0]
+                      val full = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, it.height, Bitmap.Config.ARGB_8888)
+                      full.copyPixelsFromBuffer(plane.buffer)
+                      val prefs = getSharedPreferences("roi", MODE_PRIVATE)
+                      val y = it.height * prefs.getInt("top", 68) / 100
+                      val h = (it.height * prefs.getInt("height", 25) / 100).coerceAtMost(it.height - y)
+                      frame = Bitmap.createBitmap(full, it.width / 20, y, it.width * 9 / 10, h)
+                  }
+                  return true
+              }
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      main.postDelayed(this, 500)
+                      if (!visible || busy) return
+                      val fresh = grab()
+                      val bmp = frame ?: return
+                      if (!fresh && candidate == shown) return
+                      busy = true
+                      ocr.process(InputImage.fromBitmap(bmp, 0))
+                          .addOnSuccessListener { result ->
+                              val text = result.text.replace('\n', ' ').trim()
+                              // Wait for two equal reads (typewriter effect).
+                              if (text.length > 1 && text == candidate && text != shown) translate(text)
+                              else { candidate = text; busy = false }
+                          }
+                          .addOnFailureListener { busy = false }
+                  }
+              }
+
+              private fun translate(text: String) {
+                  fun show(out: String) {
+                      shown = text
+                      panel?.text = out
+                      busy = false
+                  }
+                  cache.get(text)?.let { show(it); return }
+                  translator.translate(text)
+                      .addOnSuccessListener { cache.put(text, it); show(it) }
+                      .addOnFailureListener { busy = false }
+              }
+
+              override fun onConfigurationChanged(c: Configuration) {
+                  super.onConfigurationChanged(c)
+                  if (projection == null) return
+                  setupCapture()
+                  removeViews()
+                  showViews()
+              }
+
+              override fun onDestroy() {
+                  main.removeCallbacksAndMessages(null)
+                  if (::wm.isInitialized) removeViews()
+                  display?.release()
+                  reader?.close()
+                  projection?.stop()
+                  ocr.close()
+                  translator.close()
+                  super.onDestroy()
+              }
+          }
+          EOF
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: app-debug, path: app/build/outputs/apk/debug/app-debug.apk }
